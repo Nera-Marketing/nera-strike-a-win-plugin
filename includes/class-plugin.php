@@ -85,6 +85,7 @@ class Nera_SAW_Plugin {
 		require_once $dir . 'class-spin-pool.php';
 		require_once $dir . 'class-reservations.php';
 		require_once $dir . 'class-run-grants.php';
+		require_once $dir . 'class-question-rest-controller.php';
 		require_once $dir . 'class-question-cpt.php';
 		require_once $dir . 'class-question-bank.php';
 		require_once $dir . 'class-question-import.php';
