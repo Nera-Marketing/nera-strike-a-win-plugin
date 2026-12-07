@@ -89,6 +89,7 @@ class Nera_SAW_Question_CPT {
 				'show_ui'         => true,
 				'show_in_menu'    => 'nera-strikeawin', // under the Strike And Win menu.
 				'show_in_rest'    => true,              // Gutenberg + Polylang/WPML friendliness.
+				'rest_controller_class' => 'Nera_SAW_Question_REST_Controller',
 				'supports'        => array( 'title', 'editor' ),
 				'capability_type' => 'post',
 				'map_meta_cap'    => true,
