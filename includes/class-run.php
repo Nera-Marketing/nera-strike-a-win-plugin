@@ -1574,7 +1574,32 @@ class Nera_SAW_Run {
 		if ( 'active' !== $run->status || 'errored' === (string) $run->end_reason ) {
 			return;
 		}
-		self::update_run( $run_id, array( 'end_reason' => 'errored' ) );
+		self::update_run(
+			$run_id,
+			array(
+				'end_reason' => 'errored',
+				'errored_by' => 'client',
+			)
+		);
+	}
+
+	/**
+	 * How many of a player's runs their own client closed as errored, restored or
+	 * not. The admin reads it before restoring: a client can flag its own run, so a
+	 * player who does it often is worth a look before the refund.
+	 *
+	 * @param int $user_id Player.
+	 * @return int
+	 */
+	public static function self_reported_count( $user_id ) {
+		global $wpdb;
+		$t = Nera_SAW_Database::table( 'runs' );
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$t} WHERE user_id = %d AND errored_by = 'client' AND end_reason = 'errored'", // phpcs:ignore WordPress.DB.PreparedSQL
+				(int) $user_id
+			)
+		);
 	}
 
 	/**
@@ -2585,7 +2610,13 @@ class Nera_SAW_Run {
 	private static function mark_interruption_expired( $run ) {
 		$run_id = (int) $run->id;
 
-		self::update_run( $run_id, array( 'end_reason' => 'errored' ) );
+		self::update_run(
+			$run_id,
+			array(
+				'end_reason' => 'errored',
+				'errored_by' => 'server',
+			)
+		);
 
 		if ( class_exists( 'Nera_SAW_Log' ) ) {
 			Nera_SAW_Log::error(
@@ -3198,7 +3229,13 @@ class Nera_SAW_Run {
 			return $run;
 		}
 
-		self::update_run( $run_id, array( 'end_reason' => 'errored' ) );
+		self::update_run(
+			$run_id,
+			array(
+				'end_reason' => 'errored',
+				'errored_by' => 'server',
+			)
+		);
 
 		if ( class_exists( 'Nera_SAW_Log' ) ) {
 			Nera_SAW_Log::error(

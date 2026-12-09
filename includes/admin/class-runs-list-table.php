@@ -202,7 +202,25 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 	 * @return string
 	 */
 	public function column_status( $item ) {
-		return $this->status_pill( $item ) . self::resumed_pill( $item );
+		return $this->status_pill( $item ) . self::self_reported_pill( $item ) . self::resumed_pill( $item );
+	}
+
+	/**
+	 * "Self-reported" pill for a run the player's own client closed as errored. Beside
+	 * Restore it carries the player's count of such runs, so the admin sees how often
+	 * this player does it before refunding.
+	 *
+	 * @param object $item Run row.
+	 * @return string
+	 */
+	private static function self_reported_pill( $item ) {
+		if ( ! isset( $item->errored_by ) || 'client' !== (string) $item->errored_by ) {
+			return '';
+		}
+		$label = Nera_SAW_Report_Admin::is_restorable( $item )
+			? Nera_SAW_Report_Admin::self_reported_label( $item )
+			: __( 'Self-reported', 'nera-strikeawin' );
+		return '<br><span class="saw-pill saw-pill--orange" style="margin-top:4px">' . esc_html( $label ) . '</span>';
 	}
 
 	/**

@@ -48,6 +48,23 @@ class Nera_SAW_Report_Admin {
 	}
 
 	/**
+	 * "Self-reported · this player: n" for a run its player's client closed as
+	 * errored, n being that player's count of such runs (cached per request).
+	 *
+	 * @param object $run Run row.
+	 * @return string
+	 */
+	public static function self_reported_label( $run ) {
+		static $counts = array();
+		$uid = (int) $run->user_id;
+		if ( ! isset( $counts[ $uid ] ) ) {
+			$counts[ $uid ] = Nera_SAW_Run::self_reported_count( $uid );
+		}
+		/* translators: %d: how many of this player's runs their own client closed as errored */
+		return sprintf( __( 'Self-reported · this player: %d', 'nera-strikeawin' ), $counts[ $uid ] );
+	}
+
+	/**
 	 * Nonce'd Restore URL for a run.
 	 *
 	 * @param int $competition_id Competition ID.
@@ -416,6 +433,9 @@ class Nera_SAW_Report_Admin {
 		if ( self::is_restorable( $run ) ) {
 			echo '<div class="notice notice-warning inline" style="margin:0 0 14px"><p>';
 			echo '<span class="saw-pill saw-pill--red" style="margin-right:8px">' . esc_html__( 'Errored', 'nera-strikeawin' ) . '</span>';
+			if ( 'client' === (string) $run->errored_by ) {
+				echo '<span class="saw-pill saw-pill--orange" style="margin-right:8px">' . esc_html( self::self_reported_label( $run ) ) . '</span>';
+			}
 			echo esc_html__( 'This run got stuck mid-quiz through an error (not a deliberate leave). Restoring returns the run to the player and voids this stuck run.', 'nera-strikeawin' );
 			echo ' <a class="button button-primary" style="margin-left:8px" href="' . esc_url( self::restore_url( $competition_id, $run_id ) ) . '"';
 			echo ' onclick="return confirm(\'' . esc_js( __( 'Restore this run? The player gets their run back and this stuck run is voided.', 'nera-strikeawin' ) ) . '\');">';
@@ -424,6 +444,9 @@ class Nera_SAW_Report_Admin {
 		} elseif ( 'voided' === (string) $run->status ) {
 			echo '<div class="notice notice-info inline" style="margin:0 0 14px"><p>';
 			echo '<span class="saw-pill saw-pill--expired" style="margin-right:8px">' . esc_html__( 'Voided', 'nera-strikeawin' ) . '</span>';
+			if ( 'client' === (string) $run->errored_by ) {
+				echo '<span class="saw-pill saw-pill--orange" style="margin-right:8px">' . esc_html( self::self_reported_label( $run ) ) . '</span>';
+			}
 			echo esc_html__( 'This run was restored: the run was returned to the player and this record voided.', 'nera-strikeawin' );
 			echo '</p></div>';
 		}

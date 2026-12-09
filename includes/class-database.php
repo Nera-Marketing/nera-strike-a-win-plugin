@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class Nera_SAW_Database {
 
-	const DB_VERSION = '0.11.0';
+	const DB_VERSION = '0.12.0';
 	const OPTION_KEY = 'nera_saw_db_version';
 
 	/**
@@ -114,6 +114,7 @@ CREATE TABLE {$runs} (
   spins_confirmed int(10) unsigned NOT NULL DEFAULT 0,
   max_possible_spins int(10) unsigned NOT NULL DEFAULT 0,
   end_reason varchar(16) NOT NULL DEFAULT '',
+  errored_by varchar(16) NOT NULL DEFAULT '',
   seed_batch_id varchar(64) DEFAULT NULL,
   created_at datetime NOT NULL,
   started_at datetime DEFAULT NULL,
