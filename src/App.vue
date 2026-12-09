@@ -176,13 +176,18 @@ const spinsFinal = ref( null );
 const runIndex = ref( 1 );
 const runTotal = ref( 1 );
 
-// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): the
-// run-wide timer (CMS config, not per-run state) and the XOR seed Start/Resume
-// send once, plus the answers accumulated locally and reported in a single
-// submit-all call at the end instead of one /answer call per question.
+// The run-wide timer Start/Resume send (CMS config): the most a question's countdown shows.
 const timerSeconds = ref( 0 );
-const obfuscationSeed = ref( 0 );
-const experimentalAnswers = [];
+// The server's verdict per answered slot (slot_no: true when right), for the ladder chips.
+const scoredSlots = ref( {} );
+// Answers go to the server one at a time, in order: the server starts slot N+1's clock
+// only once N is scored, so N+1's answer must never overtake N's (ADR 0041).
+let answerChain = Promise.resolve();
+// A commit failed while the quiz had already moved on (answer feedback off): the
+// queued answers are dropped and Try again picks the run up from the server.
+let commitBroken = false;
+// /complete, sent as soon as the last answer is scored, so minting runs during the last reveal.
+let completeRequest = null;
 
 const selectedAnswer = ref( null );
 const submitting = ref( false ); // answer POST in flight (reveal can't paint until it lands).
@@ -249,12 +254,29 @@ function cacheSlotContent( slots ) {
 	}
 	ladderSlots.value = [ ...slotContentCache.values() ]
 		.sort( ( a, b ) => a.slot_no - b.slot_no )
-		.map( ( e ) => ( { slot_no: e.slot_no, reward: Number( e.reward ) || 0, key: e.answer_key } ) );
+		.map( ( e ) => ( { slot_no: e.slot_no, reward: Number( e.reward ) || 0 } ) );
 }
 
-// How many answers experimentalAnswers holds; a plain array is not reactive, so
-// every change to it sets this too.
+// How many questions have been answered (sent or scored).
 const answeredCount = ref( 0 );
+
+// Start/Resume: what the server already scored on this run.
+function applyAnswered( list ) {
+	const verdicts = {};
+	for ( const a of Array.isArray( list ) ? list : [] ) {
+		if ( a && Number.isInteger( a.slot_no ) ) {
+			verdicts[ a.slot_no ] = !! a.correct;
+		}
+	}
+	scoredSlots.value = verdicts;
+	answeredCount.value = Object.keys( verdicts ).length;
+}
+
+function markScored( result ) {
+	if ( result && result.slot_no ) {
+		scoredSlots.value = { ...scoredSlots.value, [ result.slot_no ]: !! result.correct };
+	}
+}
 
 // The chip answered right just before the current question loaded pops once (is-just).
 // Set from submit() and handed over when the next slot loads, so a resumed run or a
@@ -263,16 +285,14 @@ const justSlot = ref( null );
 let pendingJust = null;
 
 // One chip per question: answered right (is-ok), answered wrong or timed out
-// (is-no), the current one (is-cur), later ones plain. Built from the answers
-// themselves, so a resumed run (answers restored, no per-question results)
-// shows the same chips as one played straight through.
+// (is-no), the current one (is-cur), later ones plain. Built from the server's
+// verdicts, so a resumed run shows the same chips as one played straight through.
 const ladderChips = computed( () => {
-	const chosen = new Map( experimentalAnswers.slice( 0, answeredCount.value ).map( ( a ) => [ a.slot_no, a.chosen_index ] ) );
+	const verdicts = scoredSlots.value;
 	return ladderSlots.value.map( ( s ) => {
 		let state = '';
-		if ( chosen.has( s.slot_no ) ) {
-			const pick = chosen.get( s.slot_no );
-			state = -1 !== pick && pick === ( s.key ^ obfuscationSeed.value ) ? 'is-ok' : 'is-no';
+		if ( s.slot_no in verdicts ) {
+			state = verdicts[ s.slot_no ] ? 'is-ok' : 'is-no';
 		} else if ( s.slot_no === slot.slot_no ) {
 			state = 'is-cur';
 		}
@@ -368,9 +388,8 @@ function onPageHide() {
  * ------------------------------------------------------------------------- */
 const resumePolicy = ( window.NeraSAW && window.NeraSAW.resumePolicy ) || 'resume';
 
-// A small "still here" ping while a run is on screen. The quiz still runs and scores
-// in the browser and sends its answers once, at the end; this carries nothing but the
-// run id and only lets the server tell a player who is here from one who has gone.
+// A small "still here" ping while a run is on screen. It carries nothing but the run
+// id and only lets the server tell a player who is here from one who has gone.
 // One request in flight at a time, and never queued behind a slow one.
 const heartbeatSeconds = Number( ( window.NeraSAW && window.NeraSAW.heartbeatSeconds ) || 0 );
 let pingTimer = null;
@@ -762,8 +781,8 @@ function clearTicker() {
  * After a submit we hold the answered question on screen: the picked option and
  * the correct one are marked, the head tally moves, and the player either waits
  * out the countdown or clicks through. Nothing is scored here — the server
- * already did that — and the next slot's deadline is stamped when it is served,
- * so the hold costs the player no answering time.
+ * already did that — and the server started the next slot's clock at the answer
+ * plus this hold, so the hold costs the player no answering time.
  * ------------------------------------------------------------------------- */
 
 function clearHoldTicker() {
@@ -799,9 +818,9 @@ function resumeHold() {
 	}, 1000 );
 }
 
-// Paused while the leave dialog is up. Otherwise the hold would expire behind the
-// modal, serve the next slot, and let its server-side deadline drain on a question
-// the player cannot see — real seconds lost off a paid run.
+// Paused while the leave dialog is up, so the next question never appears behind the
+// modal. Its server clock started at the answer plus the hold all the same: time spent
+// in the dialog comes off it (ADR 0041).
 function pauseHold() {
 	clearHoldTicker();
 }
@@ -1506,9 +1525,6 @@ function applyState( state ) {
 	if ( state.timer_seconds ) {
 		timerSeconds.value = state.timer_seconds;
 	}
-	if ( state.obfuscation_seed !== undefined && state.obfuscation_seed !== null ) {
-		obfuscationSeed.value = state.obfuscation_seed;
-	}
 }
 
 // The reference design's constant, mirrored from Nera_SAW_Mode::QUIZ_LADDER —
@@ -1520,22 +1536,17 @@ async function start() {
 	retryAction = start;
 	justSlot.value = null;
 	pendingJust = null;
+	answerChain = Promise.resolve();
+	commitBroken = false;
+	completeRequest = null;
 	try {
 		const state = await api.startRun( props.competitionId, props.tier, props.startToken, chosenLanguage.value );
+		const receivedAt = performance.now();
 		applyState( state );
-		// The same run as the one this browser was playing: pick the answers up where the
-		// player left them. Anything else (a new run, another device, cleared storage) starts
-		// from question 1 with nothing answered.
-		const saved = breadcrumb.read( props.competitionId );
-		const resumeFrom = ( saved && saved.run_id === runId.value && Array.isArray( saved.answers ) && saved.answers.length ) ? saved : null;
-		if ( resumeFrom ) {
-			experimentalAnswers.splice( 0, experimentalAnswers.length, ...resumeFrom.answers );
-			spinsSoFar.value = Number( resumeFrom.spins ) || 0;
-		} else {
-			experimentalAnswers.splice( 0, experimentalAnswers.length );
-			breadcrumb.save( props.competitionId, runId.value );
-		}
-		answeredCount.value = experimentalAnswers.length;
+		// The server holds a run in progress: what was scored and the question it is on
+		// ("Continue your run" lands there from any browser). This one keeps only the run id.
+		applyAnswered( state.answered );
+		breadcrumb.save( props.competitionId, runId.value );
 		if ( state.status === 'finalized' ) {
 			quizSessionActive = false;
 			return toEnd();
@@ -1546,13 +1557,11 @@ async function start() {
 		if ( props.leaveNow ) {
 			return leaveNowFlow();
 		}
-		if ( resumeFrom ) {
-			// The question the player was on comes back with a full clock and may be answered
-			// again: it was never recorded. Questions already answered stay answered.
-			const nextSlot = Math.max( 1, Number( resumeFrom.next_slot ) || ( resumeFrom.answers.length + 1 ) );
-			return advanceAfterAnswer( buildExperimentalAdvanceState( nextSlot ) );
-		}
-		await loadSlot( state.next_slot || 1 );
+		return advanceAfterAnswer( {
+			status: state.status,
+			next_slot: state.next_slot,
+			clock: { seconds_left: state.seconds_left, at: receivedAt },
+		} );
 	} catch ( e ) {
 		// Expired/invalid Start token: the play session lapsed. Show a friendly
 		// notice and reload the Overview to issue a fresh token (no run consumed).
@@ -1581,10 +1590,24 @@ async function leaveNowFlow() {
 	return toEnd();
 }
 
-async function loadSlot( slotNo ) {
+// The countdown for a slot the server has stamped: what it had left when the reply
+// came, less the time since (the reveal). Never more than one timer, so a reveal cut
+// short by Next does not show the rest of the hold as extra time. With no server clock
+// yet (answer feedback off: the next question shows before the reply) a full timer,
+// which the server's deadline, started later, always covers.
+function countdownFrom( clock ) {
+	const full = timerSeconds.value;
+	if ( ! clock || null === clock.seconds_left || undefined === clock.seconds_left ) {
+		return full;
+	}
+	const left = Math.round( Number( clock.seconds_left ) - ( performance.now() - clock.at ) / 1000 );
+	return Math.max( 1, full ? Math.min( full, left ) : left );
+}
+
+async function loadSlot( slotNo, clock ) {
 	clearTicker();
 	clearHold();
-	retryAction = () => loadSlot( slotNo );
+	retryAction = () => loadSlot( slotNo, clock );
 	// Content first, from the cache Start/Resume already filled — never a
 	// fetch for this part. Missing only if the cache was somehow never
 	// populated (shouldn't happen; Start/Resume always sends it), in which
@@ -1594,16 +1617,11 @@ async function loadSlot( slotNo ) {
 		Object.assign( slot, cached );
 	}
 
-	// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): no
-	// per-slot fetch any more — the clock is armed from the one run-wide
-	// timer_seconds Start/Resume sent, reset to full every time (the accepted
-	// tradeoff for not tracking a server-side per-question deadline here).
-	// const data = await api.getSlot( runId.value, slotNo );
-	// if ( data.status === 'finalized' ) { applyState( data ); return toEnd(); }
-	// Object.assign( slot, data );
+	// No per-slot fetch: the server stamped this slot's clock with the previous answer
+	// (or at Start/Resume) and sent what it has left.
 	slot.slot_no = slotNo;
 	slot.timer_seconds = timerSeconds.value;
-	slot.seconds_left = timerSeconds.value;
+	slot.seconds_left = countdownFrom( clock );
 	// The slot's stage, read on every slot so it never shows a stale one.
 	stageNo.value = ( cached && cached.stage_no ) || stageNo.value;
 	stageCount.value = ( cached && cached.stage_count ) || stageCount.value;
@@ -1693,37 +1711,55 @@ function advanceAfterAnswer( state ) {
 		toEnd();
 	} else {
 		// No break between levels: the next question follows straight on.
-		loadSlot( state.next_slot );
+		loadSlot( state.next_slot, state.clock );
 	}
 }
 
-// EXPERIMENTAL: same shape advanceAfterAnswer() expects
-// from the server's per-answer response, built instead from the slot content
-// Start/Resume already cached — nothing here is fetched.
-function buildExperimentalAdvanceState( nextSlotNo ) {
-	if ( nextSlotNo > totalSlots.value ) {
-		return { status: 'finalized', next_slot: null };
-	}
-	const next = slotContentCache.get( nextSlotNo );
-	return {
-		status: 'active',
-		next_slot: nextSlotNo,
-		next_stage: next
-			? {
-				quiz_method: next.quiz_method,
-				is_first_of_stage: next.is_first_of_stage,
-				stage_no: next.stage_no,
-				stage_count: next.stage_count,
-				reward_label: next.stage_reward_label,
-				// The stage-break sub-line ("Stage 2 of 4 · Moderate · 2 tickets per correct
-				// answer") reads this. The server's own look-ahead carries it; this client-built
-				// copy did not, so every stage after the first showed a blank sub-line.
-				stage_label: next.stage_label,
-				level_label: next.level_label,
-				level_text_color: next.level_text_color,
+// Read the verdict on a slot the server had already scored (a retry after a lost reply).
+async function answeredReply( slotNo ) {
+	const state = await api.resumeRun( runId.value );
+	const a = ( Array.isArray( state.answered ) ? state.answered : [] ).find( ( x ) => x.slot_no === slotNo ) || {};
+	return Object.assign( {}, state, {
+		result: {
+			slot_no: slotNo,
+			correct: !! a.correct,
+			timed_out: !! a.timed_out,
+			spins_awarded: Number( a.spins_awarded ) || 0,
+			correct_index: -1, // not sent again: the reveal shows no correct option.
+		},
+	} );
+}
+
+// Queue one answer behind the ones already sent; resolves with the server's reply.
+function commitAnswer( slotNo, option ) {
+	const send = async () => {
+		if ( commitBroken ) {
+			return null;
+		}
+		let reply;
+		try {
+			reply = await api.answer( runId.value, slotNo, option );
+		} catch ( e ) {
+			if ( ! e || 'saw_answered' !== e.code ) {
+				throw e;
 			}
-			: null,
+			reply = await answeredReply( slotNo );
+		}
+		reply.receivedAt = performance.now();
+		if ( 'finalized' === reply.status && ! completeRequest ) {
+			completeRequest = api.completeRun( runId.value );
+			completeRequest.catch( () => {} );
+		}
+		return reply;
 	};
+	const sent = answerChain.then( send );
+	answerChain = sent.catch( () => null );
+	return sent;
+}
+
+function noteReply( reply ) {
+	applyState( reply );
+	markScored( reply.result );
 }
 
 async function submit( option ) {
@@ -1735,47 +1771,66 @@ async function submit( option ) {
 	clearTicker();
 	retryAction = () => submit( option );
 
-	// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): score
-	// locally against the obfuscated answer key already in slotContentCache,
-	// accumulate the answer, and only hit the server once — at the very end
-	// (fetchRunComplete()'s submit-all call) — instead of one /answer per question.
-	// const state = await api.answer( runId.value, slot.slot_no, option );
-	// applyState( state );
-	const cached = slotContentCache.get( slot.slot_no );
-	const correctIndex = cached ? ( cached.answer_key ^ obfuscationSeed.value ) : -1;
-	const chosenIndex = ( '' === option ) ? -1 : option;
-	const isCorrect = ( -1 !== chosenIndex && chosenIndex === correctIndex );
-	const awarded = isCorrect ? ( slot.reward || 0 ) : 0;
-	const spinsBefore = spinsSoFar.value || 0;
+	// The tap is committed at once; the server scores it and starts the next clock.
+	const slotNo = slot.slot_no;
+	answeredCount.value = Math.max( answeredCount.value, slotNo );
+	const commit = commitAnswer( slotNo, option );
 
-	pendingJust = isCorrect && ! prefersReducedMotion() ? slot.slot_no : null;
-	experimentalAnswers.push( { slot_no: slot.slot_no, chosen_index: chosenIndex } );
-	answeredCount.value = experimentalAnswers.length;
-	spinsSoFar.value = ( spinsSoFar.value || 0 ) + awarded;
-	// Kept in this browser (no request) so Continue your run can restore it.
-	breadcrumb.save( props.competitionId, runId.value, {
-		answers: experimentalAnswers.slice(),
-		spins: spinsSoFar.value,
-		next_slot: slot.slot_no + 1,
-	} );
+	if ( ! isAnswerFeedbackEnabled() ) {
+		// No reveal to wait for: the next question shows at once and the reply lands
+		// behind it. A failed commit stops on the error screen; Try again picks the run
+		// up from the server.
+		commit.then( ( reply ) => {
+			if ( reply ) {
+				noteReply( reply );
+			}
+		} ).catch( ( e ) => {
+			if ( commitBroken ) {
+				return;
+			}
+			commitBroken = true;
+			retryAction = start;
+			fail( e );
+		} );
+		submitting.value = false;
+		const nextSlot = slotNo + 1;
+		return advanceAfterAnswer( nextSlot > totalSlots.value
+			? { status: 'finalized', next_slot: null }
+			: { status: 'active', next_slot: nextSlot } );
+	}
+
+	let reply;
+	try {
+		reply = await commit;
+	} catch ( e ) {
+		return fail( e );
+	}
+	const spinsBefore = spinsSoFar.value || 0;
+	noteReply( reply );
+	const result = reply.result || {};
+	const awarded = result.correct ? Number( result.spins_awarded ) || 0 : 0;
+	const correctIndex = Number.isInteger( result.correct_index ) ? result.correct_index : -1;
+
+	pendingJust = result.correct && ! prefersReducedMotion() ? slotNo : null;
 	Object.assign( lastResult, {
-		correct: isCorrect,
-		timed_out: ( '' === option ),
+		correct: !! result.correct,
+		timed_out: !! result.timed_out,
 		spins_awarded: awarded,
 		correct_index: correctIndex,
 	} );
 
-	const state = buildExperimentalAdvanceState( slot.slot_no + 1 );
+	const state = {
+		status: reply.status,
+		next_slot: reply.next_slot,
+		clock: { seconds_left: reply.seconds_left, at: reply.receivedAt },
+	};
 	submitting.value = false;
-	if ( ! isAnswerFeedbackEnabled() ) {
-		return advanceAfterAnswer( state );
-	}
 	revealCorrectIndex.value = correctIndex;
 	revealIsFinal.value = ( 'finalized' === state.status || ! state.next_slot );
 	phase.value = 'reveal';
 	startHold( state );
-	if ( awarded > 0 && -1 !== chosenIndex ) {
-		flyTicket( chosenIndex, spinsBefore, awarded );
+	if ( awarded > 0 && '' !== option ) {
+		flyTicket( option, spinsBefore, awarded );
 	}
 }
 
@@ -1788,10 +1843,16 @@ async function fetchRunComplete() {
 	summaryReady.value = false;
 	stopCountUp();
 	try {
-		// EXPERIMENTAL: one call carrying every locally-accumulated answer,
-		// instead of a separate /answer per question plus this /complete call.
-		// const summary = await api.completeRun( runId.value );
-		const summary = await api.submitAll( runId.value, experimentalAnswers );
+		// The last answer has to be scored before the run can complete.
+		await answerChain;
+		if ( commitBroken ) {
+			return;
+		}
+		const pending = completeRequest;
+		completeRequest = null;
+		const summary = pending
+			? await pending.catch( () => api.completeRun( runId.value ) )
+			: await api.completeRun( runId.value );
 		if ( summary.spins_final !== null && summary.spins_final !== undefined ) {
 			spinsFinal.value = summary.spins_final;
 		}

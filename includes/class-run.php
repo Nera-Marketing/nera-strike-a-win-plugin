@@ -101,7 +101,10 @@ class Nera_SAW_Run {
 		self::start_clock( $run_id, count( $draw['slots'] ), $config );
 
 		$run   = self::get( $run_id );
-		$state = self::state( $run );
+		// Slot 1's clock starts now, on the server: the client arms its countdown from
+		// the seconds_left this returns (ADR 0041).
+		$clock = self::live_clock( $run, $config );
+		$state = self::state( $run ) + $clock;
 		// The whole run's content, once, instead of one fetch per question as the
 		// player advances — see bulk_slots_payload()'s own docblock for why this
 		// carries no correct-answer flag and does not start any timer by itself.
@@ -255,6 +258,17 @@ class Nera_SAW_Run {
 			$active = self::thaw( $active );
 		}
 
+		// Score whatever lapsed while the player was away before deciding where they
+		// land, as serve_slot() does.
+		$active = self::catch_up( $active );
+		if ( 'errored' === (string) $active->end_reason ) {
+			return new WP_Error(
+				'saw_interrupted',
+				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				array( 'status' => 409 )
+			);
+		}
+
 		$live_config = Nera_SAW_Competition_Config::get( $competition_id );
 		$slot_count  = (int) self::count_slots( (int) $active->id );
 		$expected    = Nera_SAW_Competition_Config::total_questions( $live_config );
@@ -266,7 +280,9 @@ class Nera_SAW_Run {
 			}
 		}
 
-		$state           = self::state( $active );
+		$run_config = json_decode( (string) $active->config_snapshot, true );
+		$clock      = self::live_clock( $active, is_array( $run_config ) ? $run_config : array() );
+		$state      = self::state( self::get_run( (int) $active->id ) ) + $clock;
 		// $state['slots'] = self::bulk_slots_payload( $active );
 		$state['timer_seconds']     = self::timer_for( $live_config );
 		$state['obfuscation_seed'] = wp_rand( 1, 254 );
@@ -371,6 +387,110 @@ class Nera_SAW_Run {
 				(int) $run_id
 			)
 		);
+	}
+
+	/**
+	 * Start a slot's clock if it has none yet: served_at, deadline_at, the run's
+	 * wall clock and the player's seen list, as serve_slot() does on first sight.
+	 *
+	 * @param object $run       Run row.
+	 * @param object $slot      Slot row; served_at and deadline_at are set on it.
+	 * @param array  $config    Config snapshot.
+	 * @param int    $served_ts When the clock starts, as ts() reads a stored time.
+	 */
+	private static function stamp_slot( $run, $slot, array $config, $served_ts ) {
+		if ( ! $slot || $slot->served_at ) {
+			return;
+		}
+		$served      = gmdate( 'Y-m-d H:i:s', (int) $served_ts );
+		$deadline_at = gmdate( 'Y-m-d H:i:s', (int) $served_ts + self::timer_for( $config ) );
+
+		self::update_slot(
+			$slot->id,
+			array(
+				'served_at'   => $served,
+				'deadline_at' => $deadline_at,
+			)
+		);
+		$slot->served_at   = $served;
+		$slot->deadline_at = $deadline_at;
+
+		self::roll_expiry( $run, $slot, $config );
+		Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, array( (int) $slot->question_id ) );
+	}
+
+	/**
+	 * Seconds until a stamped slot's deadline.
+	 *
+	 * @param object $slot Slot row.
+	 * @return int|null Null when the slot has no clock.
+	 */
+	private static function slot_seconds_left( $slot ) {
+		if ( ! $slot || ! $slot->deadline_at ) {
+			return null;
+		}
+		return max( 0, self::ts( $slot->deadline_at ) - self::ts( current_time( 'mysql' ) ) );
+	}
+
+	/**
+	 * The answer reveal sits between a reply and the next question, so the next
+	 * slot's clock starts this long after the answer it follows.
+	 *
+	 * @return int Seconds.
+	 */
+	private static function feedback_hold_seconds() {
+		return Nera_SAW_Constants::quiz_feedback_enabled() ? (int) Nera_SAW_Constants::feedback_seconds() : 0;
+	}
+
+	/**
+	 * Where a run picks up: the next slot's clock (started now if it never was)
+	 * and what was already scored, for Start and Resume.
+	 *
+	 * @param object $run    Run row.
+	 * @param array  $config Config snapshot.
+	 * @return array Keys: seconds_left (int|null), answered (list of slot verdicts).
+	 */
+	private static function live_clock( $run, array $config ) {
+		$out = array(
+			'seconds_left' => null,
+			'answered'     => self::answered_slots( (int) $run->id ),
+		);
+		if ( 'active' !== $run->status ) {
+			return $out;
+		}
+		$next = self::next_unanswered_slot( (int) $run->id );
+		if ( $next ) {
+			self::stamp_slot( $run, $next, $config, self::ts( current_time( 'mysql' ) ) );
+			$out['seconds_left'] = self::slot_seconds_left( $next );
+		}
+		return $out;
+	}
+
+	/**
+	 * The server's verdict on every answered slot, in slot order.
+	 *
+	 * @param int $run_id Run ID.
+	 * @return array<int, array{slot_no:int, correct:bool, timed_out:bool, spins_awarded:int}>
+	 */
+	private static function answered_slots( $run_id ) {
+		global $wpdb;
+		$t    = Nera_SAW_Database::table( 'run_slots' );
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT slot_no, outcome, spins_awarded FROM {$t} WHERE run_id = %d AND answered_at IS NOT NULL ORDER BY slot_no ASC",
+				(int) $run_id
+			)
+		);
+		$out = array();
+		foreach ( (array) $rows as $row ) {
+			$out[] = array(
+				'slot_no'       => (int) $row->slot_no,
+				'correct'       => 'correct' === $row->outcome,
+				'timed_out'     => 'timeout' === $row->outcome,
+				'spins_awarded' => (int) $row->spins_awarded,
+			);
+		}
+		return $out;
 	}
 
 	/**
@@ -962,10 +1082,11 @@ class Nera_SAW_Run {
 			$outcome = 'wrong';
 		}
 
+		$answered_at = current_time( 'mysql' );
 		self::update_slot(
 			$slot->id,
 			array(
-				'answered_at'   => current_time( 'mysql' ),
+				'answered_at'   => $answered_at,
 				'chosen_index'  => $timed_out ? null : $chosen_index,
 				'chosen_text'   => $chosen_text,
 				'correct_text'  => $correct_txt,
@@ -975,8 +1096,15 @@ class Nera_SAW_Run {
 			)
 		);
 
-		$next = self::next_unanswered_slot( $run_id );
-		if ( ! $next ) {
+		$next         = self::next_unanswered_slot( $run_id );
+		$seconds_left = null;
+		if ( $next ) {
+			// The next question's clock starts on the server, once the reveal of this
+			// one is over: nothing the client sends moves it (ADR 0041).
+			$config = json_decode( (string) $run->config_snapshot, true );
+			self::stamp_slot( $run, $next, is_array( $config ) ? $config : array(), self::ts( $answered_at ) + self::feedback_hold_seconds() );
+			$seconds_left = self::slot_seconds_left( $next );
+		} else {
 			// Score only — do NOT mint here. Minting is heavy (creates every earned
 			// LFW ticket + confirm + email) and would block this answer request, so
 			// the client could never reach the results screen (ADR 0011). The mint is
@@ -986,19 +1114,30 @@ class Nera_SAW_Run {
 			self::finalize_scoring( $run_id );
 		}
 
-		$state           = self::state( self::get( $run_id ) );
-		$state['result'] = array(
-			'slot_no'       => (int) $slot_no,
-			'correct'       => (bool) $correct,
-			'timed_out'     => (bool) $timed_out,
-			'spins_awarded' => (int) $awarded,
-			// The correct option, for the Answer reveal (ADR 0017). serve_slot()
-			// never sends this; it is disclosed only here, after the slot has been
-			// answered and locked, so it cannot be read before committing to a pick.
-			// -1 when the snapshot is unusable — the client then reveals nothing.
-			'correct_index' => (int) $correct_index,
+		// Only what the client reads after an answer: state() would add a run
+		// ordinal and a stage lookup to every tap.
+		$done = $next ? null : self::get( $run_id );
+		return array(
+			'run_id'         => (int) $run_id,
+			'status'         => $done ? (string) $done->status : 'active',
+			'competition_id' => (int) $run->competition_id,
+			'tier_key'       => (string) $run->tier_key,
+			'next_slot'      => $next ? (int) $next->slot_no : null,
+			'seconds_left'   => $seconds_left,
+			'spins_so_far'   => (int) self::spins_so_far( $run_id ),
+			'spins_final'    => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
+			'result'         => array(
+				'slot_no'       => (int) $slot_no,
+				'correct'       => (bool) $correct,
+				'timed_out'     => (bool) $timed_out,
+				'spins_awarded' => (int) $awarded,
+				// The correct option, for the Answer reveal (ADR 0017). serve_slot()
+				// never sends this; it is disclosed only here, after the slot has been
+				// answered and locked, so it cannot be read before committing to a pick.
+				// -1 when the snapshot is unusable — the client then reveals nothing.
+				'correct_index' => (int) $correct_index,
+			),
 		);
-		return $state;
 	}
 
 	/**
@@ -2389,10 +2528,10 @@ class Nera_SAW_Run {
 	/**
 	 * Stamp the run's wall clock.
 	 *
-	 * Only the run-level clock. A question's own 10 seconds start when it is served
-	 * (serve_slot()), not here and not when the previous answer lands — otherwise
-	 * the language screen, the stage-break screen and the answer reveal would all
-	 * be paid for out of the question's timer (ADR 0030).
+	 * Only the run-level clock. A question's own clock starts when it is stamped:
+	 * slot 1 at Start, each later slot at the previous answer plus the answer
+	 * reveal's hold, so the reveal is never paid for out of the question's timer
+	 * (ADR 0030, ADR 0041).
 	 *
 	 * @param int   $run_id     Run ID.
 	 * @param int   $slot_count Number of slots drawn.
@@ -2786,7 +2925,7 @@ class Nera_SAW_Run {
 		}
 
 		if ( 'active' !== $run->status ) {
-			return self::state( $run );
+			return self::state( $run ) + array( 'answered' => self::answered_slots( (int) $run->id ) );
 		}
 
 		if ( 'errored' === (string) $run->end_reason || self::interruption_expired( $run ) ) {
@@ -2822,10 +2961,19 @@ class Nera_SAW_Run {
 		// Included every time, not only for a fresh Start: a client that reached
 		// Resume via a full page reload (not just a tab switch) has no in-memory
 		// copy of the run's content left to fall back on.
-		$fresh_run       = self::get_run( (int) $run_id );
-		$state           = self::state( $fresh_run );
+		$fresh_run = self::catch_up( self::get_run( (int) $run_id ) );
+		if ( 'errored' === (string) $fresh_run->end_reason ) {
+			return new WP_Error(
+				'saw_interrupted',
+				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				array( 'status' => 409 )
+			);
+		}
+		$fresh_config = json_decode( (string) $fresh_run->config_snapshot, true );
+		$clock        = self::live_clock( $fresh_run, is_array( $fresh_config ) ? $fresh_config : array() );
+		$fresh_run    = self::get_run( (int) $run_id );
+		$state        = self::state( $fresh_run ) + $clock;
 		// $state['slots'] = self::bulk_slots_payload( $fresh_run );
-		$fresh_config               = json_decode( (string) $fresh_run->config_snapshot, true );
 		$state['timer_seconds']     = self::timer_for( is_array( $fresh_config ) ? $fresh_config : array() );
 		$state['obfuscation_seed'] = wp_rand( 1, 254 );
 		$state['slots']            = self::bulk_slots_payload_experimental_with_answers( $fresh_run, $state['obfuscation_seed'] );
@@ -2854,7 +3002,11 @@ class Nera_SAW_Run {
 			)
 		);
 		if ( $live ) {
-			$remaining = max( 0, self::ts( $live->deadline_at ) - $seen );
+			// A slot stamped for after the answer reveal can have its clock start after
+			// the last heartbeat, so deadline - seen may exceed one timer; one timer is
+			// the most a question ever has.
+			$config    = json_decode( (string) $run->config_snapshot, true );
+			$remaining = min( self::timer_for( is_array( $config ) ? $config : array() ), max( 0, self::ts( $live->deadline_at ) - $seen ) );
 			self::update_slot( (int) $live->id, array( 'deadline_at' => gmdate( 'Y-m-d H:i:s', $now_ts + $remaining ) ) );
 		}
 

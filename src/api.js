@@ -126,15 +126,10 @@ export const api = {
 	},
 };
 
-// localStorage progress for the run in hand, one entry per competition:
-// { run_id, answers: [{ slot_no, chosen_index }], spins, next_slot }.
-//
-// The quiz runs and scores in the browser and sends its answers once, at the end, so
-// nothing here is a network sync: it is what lets "Continue your run" put the player
-// back on the question they were on, with the answers they had already given. It never
-// holds questions, the answer key or timings. The server still scores the final
-// answers itself, so editing this can only change which answers are sent, which a
-// player can already do with the final request.
+// The run in hand, one localStorage entry per competition: { run_id }. Each answer is
+// committed to the server as it is given, so "Continue your run" takes the answered
+// questions and the next one from the server; this holds no answers, questions or
+// timings.
 export const breadcrumb = {
 	key( competitionId ) {
 		return `saw_run_${ competitionId }`;
