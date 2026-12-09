@@ -956,6 +956,21 @@ class Nera_SAW_Run {
 			),
 			array( 'answered_at' => null )
 		);
+		if ( false === $scored ) {
+			global $wpdb;
+			Nera_SAW_Log::error(
+				'answer_failed',
+				sprintf( 'Saving the answer failed: %s', (string) $wpdb->last_error ),
+				array(
+					'run_id'         => (int) $run_id,
+					'competition_id' => (int) $run->competition_id,
+					'tier_key'       => (string) $run->tier_key,
+					'user_id'        => (int) $user_id,
+					'slot_no'        => (int) $slot_no,
+				)
+			);
+			return self::answer_failed_error();
+		}
 		if ( ! $scored ) {
 			return self::answered_error( $run, $slot_no );
 		}
@@ -1016,7 +1031,12 @@ class Nera_SAW_Run {
 	private static function answered_error( $run, $slot_no ) {
 		$run_id = (int) $run->id;
 		$slot   = self::get_slot( $run_id, $slot_no );
-		$next   = self::next_unanswered_slot( $run_id );
+		// The write matched no row yet the slot reads unanswered: nothing was scored,
+		// so the verdict and the correct option stay on the server.
+		if ( ! $slot || ! $slot->answered_at ) {
+			return self::answer_failed_error();
+		}
+		$next = self::next_unanswered_slot( $run_id );
 		if ( $next ) {
 			// The scoring request may not have started the next clock yet. Start it
 			// where that request would (if it gets there first, its stamp stands),
@@ -1052,6 +1072,20 @@ class Nera_SAW_Run {
 				'spins_so_far'  => (int) self::spins_so_far( $run_id ),
 				'spins_final'   => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
 			)
+		);
+	}
+
+	/**
+	 * The reply to an answer that was not saved: generic and retryable, with no
+	 * slot data.
+	 *
+	 * @return WP_Error
+	 */
+	private static function answer_failed_error() {
+		return new WP_Error(
+			'saw_answer_failed',
+			__( 'We could not save your answer. Please try again.', 'nera-strikeawin' ),
+			array( 'status' => 500 )
 		);
 	}
 
@@ -3312,12 +3346,13 @@ class Nera_SAW_Run {
 	 * @param int   $slot_id Slot row ID.
 	 * @param array $data    Fields.
 	 * @param array $where   Extra conditions (a null value matches IS NULL).
-	 * @return int Rows changed.
+	 * @return int|false Rows changed, false on a database error.
 	 */
 	private static function update_slot( $slot_id, array $data, array $where = array() ) {
 		global $wpdb;
-		$t = Nera_SAW_Database::table( 'run_slots' );
-		return (int) $wpdb->update( $t, $data, array( 'id' => (int) $slot_id ) + $where );
+		$t       = Nera_SAW_Database::table( 'run_slots' );
+		$changed = $wpdb->update( $t, $data, array( 'id' => (int) $slot_id ) + $where );
+		return false === $changed ? false : (int) $changed;
 	}
 
 	/**

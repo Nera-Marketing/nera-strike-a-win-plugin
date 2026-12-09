@@ -900,15 +900,19 @@ function fail( e ) {
 
 	// Report to the server Quiz Log (best-effort) so a client-side lock — the
 	// frozen screen with a stopped countdown — leaves a trace to troubleshoot.
-	api.logClient( {
-		event: stalled ? 'client_stall' : 'client_error',
-		run_id: runId.value || 0,
-		slot: slot.slot_no || 0,
-		phase: prevPhase,
-		status: ( e && e.status ) || 0,
-		path: ( e && e.code ) || '',
-		message: e && e.message ? e.message : String( e ),
-	} );
+	// Not for an answer the server failed to save: it logged that itself, and a
+	// client_error marks the run errored, which would refuse the retry.
+	if ( ! e || e.code !== 'saw_answer_failed' ) {
+		api.logClient( {
+			event: stalled ? 'client_stall' : 'client_error',
+			run_id: runId.value || 0,
+			slot: slot.slot_no || 0,
+			phase: prevPhase,
+			status: ( e && e.status ) || 0,
+			path: ( e && e.code ) || '',
+			message: e && e.message ? e.message : String( e ),
+		} );
+	}
 
 	// Preserve the run: do NOT abandon on error. The run stays active so an admin
 	// can investigate and restore it; the player is told to contact support.
