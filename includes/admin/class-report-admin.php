@@ -366,6 +366,8 @@ class Nera_SAW_Report_Admin {
 		self::stat( __( 'Games run', 'nera-strikeawin' ), number_format_i18n( $games ) );
 		echo '</div>';
 
+		Nera_SAW_Competition_Admin::bank_depth_notices( $competition_id );
+
 		require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
 		require_once NERA_SAW_PLUGIN_DIR . 'includes/admin/class-runs-list-table.php';
 		$table = new Nera_SAW_Runs_List_Table( $competition_id );

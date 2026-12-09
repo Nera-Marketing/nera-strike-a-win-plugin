@@ -18,6 +18,174 @@ defined( 'ABSPATH' ) || exit;
 class Nera_SAW_Question_Bank {
 
 	/**
+	 * Transient prefix for the bank depth of one competition (+ product ID).
+	 */
+	const BANK_DEPTH_CACHE = 'nera_saw_bank_depth_';
+
+	/**
+	 * Hooks.
+	 */
+	public static function init() {
+		// Any question saved, trashed or restored can change a level's depth.
+		add_action( 'save_post_' . Nera_SAW_Question_CPT::POST_TYPE, array( __CLASS__, 'clear_bank_depth_cache' ), 10, 0 );
+		add_action( 'deleted_post', array( __CLASS__, 'on_deleted_post' ), 10, 2 );
+	}
+
+	/**
+	 * Hard delete of a question: drop the cached bank depths.
+	 *
+	 * @param int          $post_id Post ID.
+	 * @param WP_Post|null $post    Post.
+	 */
+	public static function on_deleted_post( $post_id, $post = null ) {
+		$type = $post instanceof WP_Post ? $post->post_type : get_post_type( $post_id );
+		if ( Nera_SAW_Question_CPT::POST_TYPE === $type ) {
+			self::clear_bank_depth_cache();
+		}
+	}
+
+	/**
+	 * Delete the cached bank depth of every competition: those with runs and
+	 * every product marked as a Strike And Win competition.
+	 */
+	public static function clear_bank_depth_cache() {
+		global $wpdb;
+		$runs = Nera_SAW_Database::table( 'runs' );
+		$ids  = (array) $wpdb->get_col( "SELECT DISTINCT competition_id FROM {$runs}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$ids  = array_merge(
+			$ids,
+			get_posts(
+				array(
+					'post_type'      => 'product',
+					'post_status'    => 'any',
+					'fields'         => 'ids',
+					'posts_per_page' => -1,
+					'meta_key'       => Nera_SAW_Competition_Config::META_IS_COMP, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+					'meta_value'     => '1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+					'lang'           => '',
+				)
+			)
+		);
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+			if ( $id > 0 ) {
+				delete_transient( self::BANK_DEPTH_CACHE . $id );
+			}
+		}
+	}
+
+	/**
+	 * How deep each level's bank is for the players of one competition: one row
+	 * per level in its distribution and per language. A row is thin when a player
+	 * with runs on the competition has fewer unseen questions at that level than
+	 * one run draws there; players_thin counts them. Admin views only, cached.
+	 *
+	 * @param int $competition_id Product ID.
+	 * @return array[] Rows of level, label, lang, available, per_run, players_thin.
+	 */
+	public static function bank_depth( $competition_id ) {
+		global $wpdb;
+		$competition_id = (int) $competition_id;
+		$cache_key      = self::BANK_DEPTH_CACHE . $competition_id;
+		$cached         = get_transient( $cache_key );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+
+		$config       = Nera_SAW_Competition_Config::get( $competition_id );
+		$distribution = array_filter( array_map( 'intval', (array) ( $config['distribution'] ?? array() ) ) );
+		$cat_terms    = self::product_category_ids( $competition_id );
+		// Every language the site serves, including one whose bank is too short to be offered.
+		$langs   = Nera_SAW_Language::is_multilingual() ? Nera_SAW_Language::codes() : array( '' );
+		$runs    = Nera_SAW_Database::table( 'runs' );
+		$seen    = Nera_SAW_Database::table( 'question_seen' );
+		$players = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT user_id) FROM {$runs} WHERE competition_id = %d AND user_id > 0", $competition_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		$rows = array();
+		foreach ( Nera_SAW_Constants::ladder() as $level ) {
+			$key = $level['key'];
+			if ( empty( $distribution[ $key ] ) ) {
+				continue;
+			}
+			$per_run = (int) $distribution[ $key ];
+			foreach ( $langs as $lang ) {
+				$ids       = self::level_ids( $key, $cat_terms, $lang );
+				$available = count( $ids );
+				$thin      = 0;
+				if ( $players > 0 ) {
+					$counts = array();
+					if ( $ids ) {
+						$counts = (array) $wpdb->get_col(
+							$wpdb->prepare(
+								"SELECT COUNT(*) FROM {$seen} WHERE question_id IN (" . implode( ',', $ids ) . ") AND user_id IN (SELECT DISTINCT user_id FROM {$runs} WHERE competition_id = %d AND user_id > 0) GROUP BY user_id", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+								$competition_id
+							)
+						);
+					}
+					foreach ( $counts as $n ) {
+						if ( $available - (int) $n < $per_run ) {
+							++$thin;
+						}
+					}
+					// Players with no seen rows here have the whole level unseen.
+					if ( $available < $per_run ) {
+						$thin += $players - count( $counts );
+					}
+				}
+				$rows[] = array(
+					'level'        => $key,
+					'label'        => (string) $level['label'],
+					'lang'         => (string) $lang,
+					'available'    => $available,
+					'per_run'      => $per_run,
+					'players_thin' => $thin,
+				);
+			}
+		}
+
+		set_transient( $cache_key, $rows, 10 * MINUTE_IN_SECONDS );
+		return $rows;
+	}
+
+	/**
+	 * Every published question ID at a level, with the draw's filters.
+	 *
+	 * @param string $level_key Level.
+	 * @param int[]  $cat_terms product_cat term IDs (empty = any).
+	 * @param string $lang      Language code, or '' for the ambient scope.
+	 * @return int[]
+	 */
+	private static function level_ids( $level_key, array $cat_terms, $lang ) {
+		$args = array(
+			'post_type'      => Nera_SAW_Question_CPT::POST_TYPE,
+			'post_status'    => 'publish',
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+			'no_found_rows'  => true,
+			'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				array(
+					'key'   => Nera_SAW_Question_CPT::META_LEVEL,
+					'value' => $level_key,
+				),
+			),
+		);
+		if ( '' !== $lang ) {
+			$args['lang'] = sanitize_key( $lang );
+		}
+		if ( ! empty( $cat_terms ) ) {
+			$args['tax_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+				array(
+					'taxonomy' => 'product_cat',
+					'field'    => 'term_id',
+					'terms'    => array_map( 'intval', $cat_terms ),
+					'operator' => 'IN',
+				),
+			);
+		}
+		$q = new WP_Query( $args );
+		return array_map( 'intval', $q->posts );
+	}
+
+	/**
 	 * Create a question post from a data array (seeder / CSV import).
 	 *
 	 * @param array $data level_key, question_text, answers (list of { text,

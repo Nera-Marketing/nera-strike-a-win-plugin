@@ -104,6 +104,36 @@ class Nera_SAW_Competition_Admin {
 	}
 
 	/**
+	 * One inline warning per level and language where a player of this
+	 * competition has fewer unseen questions than one run draws there.
+	 * `inline` keeps WordPress from moving the notice out of the tab.
+	 *
+	 * @param int $competition_id Product ID.
+	 */
+	public static function bank_depth_notices( $competition_id ) {
+		foreach ( Nera_SAW_Question_Bank::bank_depth( $competition_id ) as $row ) {
+			if ( $row['players_thin'] < 1 ) {
+				continue;
+			}
+			$level = '' === $row['lang'] ? $row['label'] : $row['label'] . ' (' . strtoupper( $row['lang'] ) . ')';
+			$text  = sprintf(
+				/* translators: 1: level label and language, 2: number of players, 3: questions one run draws at the level, 4: questions in the bank at the level. */
+				_n(
+					'%1$s: %2$d player has fewer than %3$d unseen questions left (%4$d in the bank).',
+					'%1$s: %2$d players have fewer than %3$d unseen questions left (%4$d in the bank).',
+					$row['players_thin'],
+					'nera-strikeawin'
+				),
+				$level,
+				$row['players_thin'],
+				$row['per_run'],
+				$row['available']
+			);
+			echo '<div class="notice notice-warning inline saw-bank-depth"><p>' . esc_html( $text ) . '</p></div>';
+		}
+	}
+
+	/**
 	 * Panel markup.
 	 */
 	public static function panel() {
@@ -113,6 +143,11 @@ class Nera_SAW_Competition_Admin {
 		$is_comp    = Nera_SAW_Competition_Config::is_competition( $product_id );
 		?>
 		<div id="nera_strikeawin_data" class="panel woocommerce_options_panel hidden">
+			<?php
+			if ( $is_comp && $product_id > 0 && 'auto-draft' !== get_post_status( $product_id ) ) {
+				self::bank_depth_notices( $product_id );
+			}
+			?>
 			<div class="options_group">
 				<p class="form-field">
 					<label for="saw_quiz_enabled"><?php esc_html_e( 'Earn tickets via the Strike And Win quiz', 'nera-strikeawin' ); ?></label>
@@ -526,6 +561,7 @@ class Nera_SAW_Competition_Admin {
 		if ( ! current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
+		delete_transient( Nera_SAW_Question_Bank::BANK_DEPTH_CACHE . (int) $post_id );
 
 		// If our field wasn't present at all (non-lottery product), do nothing.
 		if ( ! isset( $_POST['saw_quiz_type'] ) && ! isset( $_POST['saw_quiz_enabled'] ) && ! isset( $_POST['saw_dist'] )
