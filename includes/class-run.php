@@ -613,8 +613,8 @@ class Nera_SAW_Run {
 
 		/*
 		 * No question text, answers, level or stage metadata here any more — the
-		 * client already has every slot's full content from bulk_slots_payload()
-		 * (sent once, at Start/Resume), keyed by slot_no. Repeating it on every
+		 * client gets each slot's content from bulk_slots_payload() (Start/Resume)
+		 * or the answer reply before it, keyed by slot_no. Repeating it on every
 		 * arm call was the bulk of this endpoint's own work (building the
 		 * shuffled answers list, the stage lookup) and its response size; this is
 		 * now only the one thing that has to happen at the moment the player
@@ -632,21 +632,20 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * Every one of a run's questions and answer options at once — the same
-	 * shape serve_slot() builds per slot, minus the fields that only mean
-	 * something at the moment a slot is actually reached (`timer_seconds`,
-	 * `seconds_left`, `spins_so_far`, `total_slots`), and with no correct-answer
-	 * flag anywhere in it, same guarantee as serve_slot(). Sent once, from
-	 * start()/resume(), so the client can hold a whole run's content locally
-	 * and switch screens without a fetch per question — see those methods'
-	 * own callers for why.
+	 * Every slot's ladder and stage fields at once, plus question text and
+	 * options for the first two unanswered slots only: the live question and the
+	 * one after it. Each answer reply brings the next one (ahead_content()), so the
+	 * browser never holds a question it could look up ahead of time. No
+	 * correct-answer flag anywhere in it, same guarantee as serve_slot(). Sent from
+	 * start()/resume(), so the ladder can show every slot's reward from Start.
 	 *
 	 * Deliberately does NOT call serve_slot() or touch served_at/deadline_at/
 	 * mark_seen(): stamping a slot's timer here, before the player has
 	 * actually reached it, is the exact bug ADR 0030 fixed (time bleeding from
-	 * earlier screens into a later question). ensure_slot_snapshot() is safe
-	 * to call this early — it only freezes which question this slot drew and
-	 * its randomised display order, not when its clock starts.
+	 * earlier screens into a later question). ensure_slot_snapshot() runs for
+	 * every slot, content sent or not: it freezes which question each slot drew
+	 * and its display order at Start, so a later edit or deletion of a question
+	 * cannot change a run already under way.
 	 *
 	 * @param object $run Run row.
 	 * @return array<int, array> One entry per slot, in slot order.
@@ -672,24 +671,12 @@ class Nera_SAW_Run {
 		 */
 		$stage_map = self::stage_map_for_slots( (array) $slots, $config );
 
-		$out = array();
+		$out          = array();
+		$content_left = 2;
 		foreach ( (array) $slots as $slot ) {
 			$snapshot = self::ensure_slot_snapshot( $slot );
 			if ( ! $snapshot ) {
 				continue; // Question missing/deleted — skip rather than break the whole payload.
-			}
-
-			$all     = (array) $snapshot['answers'];
-			$order   = ! empty( $snapshot['display_order'] ) ? (array) $snapshot['display_order'] : array_keys( $all );
-			$answers = array();
-			foreach ( $order as $i ) {
-				$i = (int) $i;
-				if ( isset( $all[ $i ] ) ) {
-					$answers[] = array(
-						'index' => $i,
-						'text'  => (string) $all[ $i ]['text'],
-					);
-				}
 			}
 
 			$level_def = Nera_SAW_Constants::level( $slot->level_key );
@@ -697,13 +684,11 @@ class Nera_SAW_Run {
 				? $stage_map[ (int) $slot->slot_no ]
 				: array( 'stage_no' => 1, 'stage_count' => 1, 'is_first_of_stage' => true );
 
-			$out[] = array(
+			$entry = array(
 				'slot_no'            => (int) $slot->slot_no,
 				'level'              => $slot->level_key,
 				'level_label'        => $level_def ? (string) $level_def['label'] : '',
 				'level_text_color'   => Nera_SAW_Constants::contrast_safe_text( Nera_SAW_Competition_Spec::ramp_color_for_level( $config, $slot->level_key ) ),
-				'question'           => (string) $snapshot['question_text'],
-				'answers'            => $answers,
 				'reward'             => (int) $slot->reward_base * $multiplier,
 				'quiz_method'        => isset( $config['quiz_method'] ) ? (string) $config['quiz_method'] : Nera_SAW_Mode::QUIZ_RANDOM,
 				'stage_no'           => $stage['stage_no'],
@@ -718,9 +703,64 @@ class Nera_SAW_Run {
 					$level_def ? (string) $level_def['label'] : ''
 				),
 			);
+			if ( $content_left > 0 && empty( $slot->answered_at ) ) {
+				$entry = self::slot_content( $slot, $snapshot ) + $entry;
+				--$content_left;
+			}
+			$out[] = $entry;
 		}
 
 		return $out;
+	}
+
+	/**
+	 * A slot's question text and display-ordered options, with no correct-answer
+	 * flag. The only place question content is put into a response: callers send
+	 * it for the first two unanswered slots of a run and no further.
+	 *
+	 * @param object     $slot     Run slot row.
+	 * @param array|null $snapshot Its snapshot, when the caller already has it.
+	 * @return array{slot_no:int, question:string, answers:array}|null Null when the question is gone.
+	 */
+	private static function slot_content( $slot, $snapshot = null ) {
+		$snapshot = $snapshot ? $snapshot : self::ensure_slot_snapshot( $slot );
+		if ( ! $snapshot ) {
+			return null;
+		}
+		$all     = (array) $snapshot['answers'];
+		$order   = ! empty( $snapshot['display_order'] ) ? (array) $snapshot['display_order'] : array_keys( $all );
+		$answers = array();
+		foreach ( $order as $i ) {
+			$i = (int) $i;
+			if ( isset( $all[ $i ] ) ) {
+				$answers[] = array(
+					'index' => $i,
+					'text'  => (string) $all[ $i ]['text'],
+				);
+			}
+		}
+		return array(
+			'slot_no'  => (int) $slot->slot_no,
+			'question' => (string) $snapshot['question_text'],
+			'answers'  => $answers,
+		);
+	}
+
+	/**
+	 * The content of the slot after the new live one, for an answer reply: with
+	 * the live slot already held, this keeps the browser one question ahead.
+	 * One slot lookup, no stage fields (the client has them from Start).
+	 *
+	 * @param int         $run_id Run ID.
+	 * @param object|null $next   The new live slot, or null when the run is done.
+	 * @return array|null
+	 */
+	private static function ahead_content( $run_id, $next ) {
+		if ( ! $next ) {
+			return null;
+		}
+		$slot = self::get_slot( $run_id, (int) $next->slot_no + 1 );
+		return $slot && empty( $slot->answered_at ) ? self::slot_content( $slot ) : null;
 	}
 
 	/**
@@ -1005,6 +1045,7 @@ class Nera_SAW_Run {
 			'seconds_left'   => $seconds_left,
 			'spins_so_far'   => (int) self::spins_so_far( $run_id ),
 			'spins_final'    => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
+			'ahead'          => self::ahead_content( $run_id, $next ),
 			'result'         => array(
 				'slot_no'       => (int) $slot_no,
 				'correct'       => (bool) $correct,
@@ -1071,6 +1112,7 @@ class Nera_SAW_Run {
 				'seconds_left'  => $next ? self::slot_seconds_left( $next ) : null,
 				'spins_so_far'  => (int) self::spins_so_far( $run_id ),
 				'spins_final'   => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
+				'ahead'         => self::ahead_content( $run_id, $next ),
 			)
 		);
 	}

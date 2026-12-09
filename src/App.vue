@@ -245,18 +245,45 @@ const slotContentCache = new Map();
 // The ladder chips: every slot's reward (already times the tier multiplier) and
 // its obfuscated key, in slot order. Reactive copy of the cache, which is not.
 const ladderSlots = ref( [] );
+// Start/Resume send the question text for the live slot and the next one only; each
+// answer reply brings the one after (ahead). Entries merge, so the ladder-only entry
+// from a later Start never wipes text already held.
+const contentWaiters = new Map();
 function cacheSlotContent( slots ) {
 	if ( ! Array.isArray( slots ) ) {
 		return;
 	}
 	for ( const entry of slots ) {
 		if ( entry && Number.isInteger( entry.slot_no ) ) {
-			slotContentCache.set( entry.slot_no, entry );
+			const merged = { ...( slotContentCache.get( entry.slot_no ) || {} ), ...entry };
+			slotContentCache.set( entry.slot_no, merged );
+			const waiter = contentWaiters.get( entry.slot_no );
+			if ( waiter && 'question' in merged ) {
+				contentWaiters.delete( entry.slot_no );
+				waiter.resolve();
+			}
 		}
 	}
 	ladderSlots.value = [ ...slotContentCache.values() ]
 		.sort( ( a, b ) => a.slot_no - b.slot_no )
 		.map( ( e ) => ( { slot_no: e.slot_no, reward: Number( e.reward ) || 0 } ) );
+}
+
+// Resolves once the slot's question text is held.
+function slotContentReady( slotNo ) {
+	const cached = slotContentCache.get( slotNo );
+	if ( cached && 'question' in cached ) {
+		return Promise.resolve();
+	}
+	let waiter = contentWaiters.get( slotNo );
+	if ( ! waiter ) {
+		waiter = {};
+		waiter.promise = new Promise( ( resolve ) => {
+			waiter.resolve = resolve;
+		} );
+		contentWaiters.set( slotNo, waiter );
+	}
+	return waiter.promise;
 }
 
 // How many questions have been answered (sent or scored).
@@ -1512,6 +1539,10 @@ watch( phase, ( p ) => {
 }, { immediate: true } );
 
 function applyState( state ) {
+	// Another run's entries must not merge into this one's.
+	if ( Array.isArray( state.slots ) && state.run_id && state.run_id !== runId.value ) {
+		slotContentCache.clear();
+	}
 	runId.value = state.run_id || runId.value;
 	competitionId.value = state.competition_id || competitionId.value;
 	totalSlots.value = state.total_slots || totalSlots.value;
@@ -1528,9 +1559,11 @@ function applyState( state ) {
 	if ( state.spins_final !== null && state.spins_final !== undefined ) {
 		spinsFinal.value = state.spins_final;
 	}
-	// Only Start/Resume send this (the whole run's content, once); every other
-	// call to applyState() (answer, etc.) simply has nothing here to cache.
+	// Start/Resume send slots; an answer reply sends ahead.
 	cacheSlotContent( state.slots );
+	if ( state.ahead ) {
+		cacheSlotContent( [ state.ahead ] );
+	}
 	if ( state.timer_seconds ) {
 		timerSeconds.value = state.timer_seconds;
 	}
@@ -1613,18 +1646,25 @@ function countdownFrom( clock ) {
 	return Math.max( 1, full ? Math.min( full, left ) : left );
 }
 
+let loadSeq = 0;
 async function loadSlot( slotNo, clock ) {
 	clearTicker();
 	clearHold();
 	retryAction = () => loadSlot( slotNo, clock );
-	// Content first, from the cache Start/Resume already filled — never a
-	// fetch for this part. Missing only if the cache was somehow never
-	// populated (shouldn't happen; Start/Resume always sends it), in which
-	// case the fields below simply keep whatever the slot object last held.
-	const cached = slotContentCache.get( slotNo );
-	if ( cached ) {
-		Object.assign( slot, cached );
+	const seq = ++loadSeq;
+	// The text comes with the previous answer's reply: a tap faster than that reply
+	// (feedback off) waits for it here, with nothing tappable on screen. A failed
+	// reply goes to the error screen, and a later load drops this one.
+	let cached = slotContentCache.get( slotNo );
+	if ( ! cached || ! ( 'question' in cached ) ) {
+		phase.value = 'loading';
+		await slotContentReady( slotNo );
+		if ( seq !== loadSeq ) {
+			return;
+		}
+		cached = slotContentCache.get( slotNo );
 	}
+	Object.assign( slot, cached );
 
 	// No per-slot fetch: the server stamped this slot's clock with the previous answer
 	// (or at Start/Resume) and sent what it has left.
@@ -1733,6 +1773,7 @@ function answeredReply( slotNo, data ) {
 		run_id: runId.value,
 		status: d.run_status,
 		next_slot: d.next_slot,
+		ahead: d.ahead,
 		seconds_left: d.seconds_left,
 		spins_so_far: d.spins_so_far,
 		spins_final: d.spins_final,
@@ -1748,13 +1789,14 @@ function answeredReply( slotNo, data ) {
 
 // Queue one answer behind the ones already sent; resolves with the server's reply.
 function commitAnswer( slotNo, option ) {
+	const run = runId.value;
 	const send = async () => {
 		if ( commitBroken ) {
 			return null;
 		}
 		let reply;
 		try {
-			reply = await api.answer( runId.value, slotNo, option );
+			reply = await api.answer( run, slotNo, option );
 		} catch ( e ) {
 			if ( ! e || 'saw_answered' !== e.code ) {
 				throw e;
@@ -1762,6 +1804,10 @@ function commitAnswer( slotNo, option ) {
 			reply = answeredReply( slotNo, e.data );
 		}
 		reply.receivedAt = performance.now();
+		// Cached here, not in submit(): with feedback off submit() does not wait for this.
+		if ( reply.ahead && run === runId.value ) {
+			cacheSlotContent( [ reply.ahead ] );
+		}
 		if ( 'finalized' === reply.status && ! completeRequest ) {
 			completeRequest = api.completeRun( runId.value );
 			completeRequest.catch( () => {} );
