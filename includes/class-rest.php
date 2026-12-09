@@ -492,7 +492,10 @@ class Nera_SAW_Rest {
 					),
 				)
 			);
-			return new WP_Error( $result->get_error_code(), $result->get_error_message(), array( 'status' => $status ) );
+			// Keep the error's own data (an already-answered slot carries its verdict).
+			$out           = is_array( $data ) ? $data : array();
+			$out['status'] = $status;
+			return new WP_Error( $result->get_error_code(), $result->get_error_message(), $out );
 		}
 		return new WP_REST_Response( $result, 200 );
 	}

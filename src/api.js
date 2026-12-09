@@ -46,6 +46,7 @@ async function request( path, method = 'GET', body, timeoutMs = REQUEST_TIMEOUT_
 		const err = new Error( ( data && data.message ) || 'Request failed.' );
 		err.code = ( data && data.code ) || '';
 		err.status = res.status;
+		err.data = ( data && data.data ) || null;
 		throw err;
 	}
 	return data;

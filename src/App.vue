@@ -1715,19 +1715,25 @@ function advanceAfterAnswer( state ) {
 	}
 }
 
-// Read the verdict on a slot the server had already scored (a retry after a lost reply).
-async function answeredReply( slotNo ) {
-	const state = await api.resumeRun( runId.value );
-	const a = ( Array.isArray( state.answered ) ? state.answered : [] ).find( ( x ) => x.slot_no === slotNo ) || {};
-	return Object.assign( {}, state, {
+// The verdict on a slot the server had already scored (a retry after a lost reply,
+// or a second tab): the 409 carries it, with where the run stands.
+function answeredReply( slotNo, data ) {
+	const d = data || {};
+	return {
+		run_id: runId.value,
+		status: d.run_status,
+		next_slot: d.next_slot,
+		seconds_left: d.seconds_left,
+		spins_so_far: d.spins_so_far,
+		spins_final: d.spins_final,
 		result: {
 			slot_no: slotNo,
-			correct: !! a.correct,
-			timed_out: !! a.timed_out,
-			spins_awarded: Number( a.spins_awarded ) || 0,
-			correct_index: -1, // not sent again: the reveal shows no correct option.
+			correct: !! d.correct,
+			timed_out: !! d.timed_out,
+			spins_awarded: Number( d.spins_awarded ) || 0,
+			correct_index: Number.isInteger( d.correct_index ) ? d.correct_index : -1,
 		},
-	} );
+	};
 }
 
 // Queue one answer behind the ones already sent; resolves with the server's reply.
@@ -1743,7 +1749,7 @@ function commitAnswer( slotNo, option ) {
 			if ( ! e || 'saw_answered' !== e.code ) {
 				throw e;
 			}
-			reply = await answeredReply( slotNo );
+			reply = answeredReply( slotNo, e.data );
 		}
 		reply.receivedAt = performance.now();
 		if ( 'finalized' === reply.status && ! completeRequest ) {

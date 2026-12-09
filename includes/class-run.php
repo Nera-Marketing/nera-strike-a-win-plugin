@@ -32,6 +32,46 @@ class Nera_SAW_Run {
 	 * @return array|WP_Error Run state payload, or WP_Error.
 	 */
 	public static function start( $competition_id, $tier_key, $user_id, $language = '' ) {
+		global $wpdb;
+
+		// Two Starts at once would both find no active run and both consume a run
+		// from the balance: one Start at a time per player and competition. The
+		// wait covers a whole Start ahead in the queue, so a double tap gets the
+		// same run back instead of an error.
+		$lock = self::start_lock_name( (int) $user_id, (int) $competition_id );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $lock, 10 ) ) ) {
+			return new WP_Error( 'saw_start_busy', __( 'Your run is still starting. Please try again.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+		}
+		try {
+			return self::start_locked( $competition_id, $tier_key, $user_id, $language );
+		} finally {
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
+		}
+	}
+
+	/**
+	 * Name of the per-player, per-competition Start lock (GET_LOCK is server-wide,
+	 * so the name carries the database and table prefix).
+	 *
+	 * @param int $user_id        User ID.
+	 * @param int $competition_id Competition product ID.
+	 * @return string
+	 */
+	private static function start_lock_name( $user_id, $competition_id ) {
+		global $wpdb;
+		return 'saw_start_' . md5( DB_NAME . '|' . $wpdb->prefix ) . '_' . (int) $user_id . '_' . (int) $competition_id;
+	}
+
+	/**
+	 * The body of start(), run while the Start lock is held.
+	 *
+	 * @param int    $competition_id Competition product ID.
+	 * @param string $tier_key       Tier key.
+	 * @param int    $user_id        Acting user ID.
+	 * @param string $language       Requested language, or ''.
+	 * @return array|WP_Error Run state payload, or WP_Error.
+	 */
+	private static function start_locked( $competition_id, $tier_key, $user_id, $language ) {
 		$competition_id = (int) $competition_id;
 		$user_id        = (int) $user_id;
 		$tier_key       = (string) $tier_key;
@@ -399,13 +439,24 @@ class Nera_SAW_Run {
 		$served      = gmdate( 'Y-m-d H:i:s', (int) $served_ts );
 		$deadline_at = gmdate( 'Y-m-d H:i:s', (int) $served_ts + self::timer_for( $config ) );
 
-		self::update_slot(
+		// Only the first stamp counts: a Resume or a duplicate answer racing the
+		// request that scored the slot before must not move the clock it started.
+		$stamped = self::update_slot(
 			$slot->id,
 			array(
 				'served_at'   => $served,
 				'deadline_at' => $deadline_at,
-			)
+			),
+			array( 'served_at' => null )
 		);
+		if ( ! $stamped ) {
+			$stored = self::get_slot( (int) $slot->run_id, (int) $slot->slot_no );
+			if ( $stored ) {
+				$slot->served_at   = $stored->served_at;
+				$slot->deadline_at = $stored->deadline_at;
+			}
+			return;
+		}
 		$slot->served_at   = $served;
 		$slot->deadline_at = $deadline_at;
 
@@ -855,7 +906,7 @@ class Nera_SAW_Run {
 			return new WP_Error( 'saw_not_served', __( 'Slot was not served.', 'nera-strikeawin' ) );
 		}
 		if ( $slot->answered_at ) {
-			return new WP_Error( 'saw_answered', __( 'Slot already answered.', 'nera-strikeawin' ) );
+			return self::answered_error( $run, $slot_no );
 		}
 
 		$now_ts    = self::ts( current_time( 'mysql' ) );
@@ -890,7 +941,9 @@ class Nera_SAW_Run {
 		}
 
 		$answered_at = current_time( 'mysql' );
-		self::update_slot(
+		// Scored only if still unanswered: of parallel answers for one slot, one
+		// write lands and the others are told the slot is taken.
+		$scored = self::update_slot(
 			$slot->id,
 			array(
 				'answered_at'   => $answered_at,
@@ -900,8 +953,12 @@ class Nera_SAW_Run {
 				'is_correct'    => $correct ? 1 : 0,
 				'outcome'       => $outcome,
 				'spins_awarded' => $awarded,
-			)
+			),
+			array( 'answered_at' => null )
 		);
+		if ( ! $scored ) {
+			return self::answered_error( $run, $slot_no );
+		}
 
 		$next         = self::next_unanswered_slot( $run_id );
 		$seconds_left = null;
@@ -944,6 +1001,57 @@ class Nera_SAW_Run {
 				// -1 when the snapshot is unusable — the client then reveals nothing.
 				'correct_index' => (int) $correct_index,
 			),
+		);
+	}
+
+	/**
+	 * The reply to an answer for a slot that is already scored: 409 saw_answered
+	 * carrying the stored verdict and where the run stands, so a client whose
+	 * first reply was lost, or a second tab, shows that result instead of a new one.
+	 *
+	 * @param object $run     Run row.
+	 * @param int    $slot_no Slot number.
+	 * @return WP_Error
+	 */
+	private static function answered_error( $run, $slot_no ) {
+		$run_id = (int) $run->id;
+		$slot   = self::get_slot( $run_id, $slot_no );
+		$next   = self::next_unanswered_slot( $run_id );
+		if ( $next ) {
+			// The scoring request may not have started the next clock yet. Start it
+			// where that request would (if it gets there first, its stamp stands),
+			// so this reply has a countdown to give.
+			if ( ! $next->served_at && $slot && $slot->answered_at ) {
+				$config = json_decode( (string) $run->config_snapshot, true );
+				self::stamp_slot( $run, $next, is_array( $config ) ? $config : array(), self::ts( $slot->answered_at ) + self::feedback_hold_seconds() );
+			}
+		} else {
+			$current = self::get( $run_id );
+			if ( $current && 'active' === $current->status ) {
+				// The last slot: settle the run here as well (idempotent; it waits on
+				// the scoring request's row lock), so this reply reports it finished
+				// and /complete can follow at once.
+				self::finalize_scoring( $run_id );
+			}
+		}
+
+		$done     = self::get( $run_id );
+		$snapshot = $slot ? self::ensure_slot_snapshot( $slot ) : null;
+		return new WP_Error(
+			'saw_answered',
+			__( 'Slot already answered.', 'nera-strikeawin' ),
+			array(
+				'status'        => 409,
+				'correct'       => $slot && 1 === (int) $slot->is_correct,
+				'timed_out'     => $slot && 'timeout' === (string) $slot->outcome,
+				'spins_awarded' => $slot ? (int) $slot->spins_awarded : 0,
+				'correct_index' => $snapshot ? (int) $snapshot['correct_index'] : -1,
+				'run_status'    => $done ? (string) $done->status : '',
+				'next_slot'     => $next ? (int) $next->slot_no : null,
+				'seconds_left'  => $next ? self::slot_seconds_left( $next ) : null,
+				'spins_so_far'  => (int) self::spins_so_far( $run_id ),
+				'spins_final'   => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
+			)
 		);
 	}
 
@@ -1436,7 +1544,8 @@ class Nera_SAW_Run {
 						'is_correct'    => 0,
 						'outcome'       => $expired ? 'timeout' : 'abandoned',
 						'spins_awarded' => 0,
-					)
+					),
+					array( 'answered_at' => null )
 				);
 			}
 
@@ -2958,7 +3067,8 @@ class Nera_SAW_Run {
 					'is_correct'    => 0,
 					'outcome'       => 'timeout',
 					'spins_awarded' => 0,
-				)
+				),
+				array( 'answered_at' => null )
 			);
 			$changed = true;
 		}
@@ -3137,11 +3247,13 @@ class Nera_SAW_Run {
 	 *
 	 * @param int   $slot_id Slot row ID.
 	 * @param array $data    Fields.
+	 * @param array $where   Extra conditions (a null value matches IS NULL).
+	 * @return int Rows changed.
 	 */
-	private static function update_slot( $slot_id, array $data ) {
+	private static function update_slot( $slot_id, array $data, array $where = array() ) {
 		global $wpdb;
 		$t = Nera_SAW_Database::table( 'run_slots' );
-		$wpdb->update( $t, $data, array( 'id' => (int) $slot_id ) );
+		return (int) $wpdb->update( $t, $data, array( 'id' => (int) $slot_id ) + $where );
 	}
 
 	/**
