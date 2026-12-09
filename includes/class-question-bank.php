@@ -100,6 +100,14 @@ class Nera_SAW_Question_Bank {
 		$seen    = Nera_SAW_Database::table( 'question_seen' );
 		$players = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT user_id) FROM {$runs} WHERE competition_id = %d AND user_id > 0", $competition_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
+		// A player only draws from the bank of the language their runs are in.
+		$lang_players = array();
+		foreach ( $langs as $lang ) {
+			$lang_players[ $lang ] = '' === $lang
+				? $players
+				: (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT user_id) FROM {$runs} WHERE competition_id = %d AND user_id > 0 AND language = %s", $competition_id, $lang ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+
 		$rows = array();
 		foreach ( Nera_SAW_Constants::ladder() as $level ) {
 			$key = $level['key'];
@@ -128,7 +136,7 @@ class Nera_SAW_Question_Bank {
 					}
 					// Players with no seen rows here have the whole level unseen.
 					if ( $available < $per_run ) {
-						$thin += $players - count( $counts );
+						$thin += max( 0, $lang_players[ $lang ] - count( $counts ) );
 					}
 				}
 				$rows[] = array(
