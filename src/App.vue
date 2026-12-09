@@ -190,6 +190,8 @@ let commitBroken = false;
 let completeRequest = null;
 
 const selectedAnswer = ref( null );
+const checking = ref( false ); // the verdict has taken over 150 ms: the waiting dot shows
+let checkingTimer = 0;
 const submitting = ref( false ); // answer POST in flight (reveal can't paint until it lands).
 const revealCorrectIndex = ref( -1 ); // -1 = nothing to reveal (unusable snapshot).
 const revealSecondsLeft = ref( 0 );
@@ -850,6 +852,9 @@ const correctAnswerText = computed( () => {
 // Screen-reader announcement: the visual reveal is colour alone, which assistive
 // tech cannot convey, so the outcome is also stated in words off-screen.
 const revealAnnouncement = computed( () => {
+	if ( checking.value ) {
+		return t( 'checkingAnswer', 'Checking your answer' );
+	}
 	if ( phase.value !== 'reveal' ) {
 		return '';
 	}
@@ -1632,6 +1637,7 @@ async function loadSlot( slotNo, clock ) {
 
 	locked.value = false;
 	submitting.value = false;
+	stopChecking();
 	advancing.value = false;
 	selectedAnswer.value = null;
 	revealCorrectIndex.value = -1;
@@ -1767,6 +1773,12 @@ function commitAnswer( slotNo, option ) {
 	return sent;
 }
 
+function stopChecking() {
+	clearTimeout( checkingTimer );
+	checkingTimer = 0;
+	checking.value = false;
+}
+
 function noteReply( reply ) {
 	applyState( reply );
 	markScored( reply.result );
@@ -1809,10 +1821,17 @@ async function submit( option ) {
 			: { status: 'active', next_slot: nextSlot } );
 	}
 
+	// A slow verdict shows the waiting dot; a quick one reveals with no flicker.
+	stopChecking();
+	checkingTimer = setTimeout( () => {
+		checking.value = true;
+	}, 150 );
+
 	let reply;
 	try {
 		reply = await commit;
 	} catch ( e ) {
+		stopChecking();
 		return fail( e );
 	}
 	const spinsBefore = spinsSoFar.value || 0;
@@ -1835,6 +1854,7 @@ async function submit( option ) {
 		clock: { seconds_left: reply.seconds_left, at: reply.receivedAt },
 	};
 	submitting.value = false;
+	stopChecking();
 	revealCorrectIndex.value = correctIndex;
 	revealIsFinal.value = ( 'finalized' === state.status || ! state.next_slot );
 	phase.value = 'reveal';
@@ -2103,7 +2123,7 @@ onUnmounted( () => {
 							:disabled="locked || submitting"
 							:aria-pressed="selectedAnswer === a.index"
 							@click="selectOption(a.index, $event)"
-						><em aria-hidden="true">{{ 'ABCDEFGHIJ'.charAt(i) }}</em>{{ a.text }}</button>
+						><em aria-hidden="true">{{ 'ABCDEFGHIJ'.charAt(i) }}</em>{{ a.text }}<span v-if="checking && selectedAnswer === a.index" class="saw-answer__wait" aria-hidden="true"></span></button>
 					</div>
 				</div>
 
@@ -2111,7 +2131,7 @@ onUnmounted( () => {
 					class="saw-qfb"
 					:class="{ 'is-good': phase === 'reveal' && lastResult.correct, 'is-bad': phase === 'reveal' && !lastResult.correct }"
 					aria-hidden="true"
-				>{{ feedbackLine }}</div>
+				>{{ feedbackLine }}<span v-if="checking && selectedAnswer === null" class="saw-qfb__wait"></span></div>
 				<button
 					v-if="phase === 'reveal' && showNextButton"
 					type="button"
@@ -2805,7 +2825,7 @@ onUnmounted( () => {
    in the script) — picking an option is answering it. */
 .saw-answers { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
 .saw-answer {
-	display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; padding: 8px 18px;
+	position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; padding: 8px 18px;
 	background: var(--saw-tint, #fcf4ec); border: 1.5px solid var(--saw-control, var(--saw-surface));
 	border-radius: 12px; font-size: 16px; font-weight: 600; color: var(--saw-text); cursor: pointer;
 	transition: border-color .12s, background .12s, box-shadow .12s, opacity .12s;
@@ -2829,10 +2849,30 @@ onUnmounted( () => {
 .saw-answer.is-wrong em { border-color: currentColor; color: inherit; }
 .saw-qmain.is-revealing .saw-answer:not(.is-correct):not(.is-wrong) { opacity: .55; }
 
+/* Waiting for the server's verdict: a pulsing dot at the picked answer's right
+   edge, or centred in the feedback line on a timeout. Positioned absolutely so
+   nothing around it moves. */
+.saw-answer__wait,
+.saw-qfb__wait {
+	position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+	border-radius: 50%; background: var(--saw-brand);
+	animation: saw-wait 1s ease-in-out infinite;
+}
+.saw-answer__wait { right: 5px; }
+.saw-qfb__wait { left: 50%; margin-left: -4px; }
+@keyframes saw-wait {
+	0%, 100% { opacity: 1; transform: scale(1); }
+	50% { opacity: .5; transform: scale(.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+	.saw-answer__wait,
+	.saw-qfb__wait { animation: none; }
+}
+
 /* The reveal's outcome line, then the Next button. Empty but kept in place
    while a question shows, so the reveal does not move the page. */
 .saw-qfb {
-	min-height: 22px; align-self: center; text-align: center; padding: 7px 16px;
+	position: relative; min-height: 22px; align-self: center; text-align: center; padding: 7px 16px;
 	border-radius: 999px; font-size: 15px; font-weight: 800; line-height: 1.4;
 }
 .saw-qfb.is-good { color: var(--saw-ok); background: var(--saw-ok-soft); }

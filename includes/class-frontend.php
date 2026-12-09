@@ -305,7 +305,6 @@ class Nera_SAW_Frontend {
 				'viewCompetition'    => Nera_SAW_I18n::t( 'View competition' ),
 				'playAgain'          => __( 'Play again', 'nera-strikeawin' ),
 				'selectAnswer'       => __( 'Choose an answer, then confirm to lock it in.', 'nera-strikeawin' ),
-				'checkingAnswer'     => __( 'Checking…', 'nera-strikeawin' ),
 				// "Next question ({s})" — the client's supplied Russian packs the
 				// countdown into the same sentence as the label, so the seconds
 				// are substituted in by App.vue via fmt() instead of appended
@@ -377,6 +376,7 @@ class Nera_SAW_Frontend {
 				'feedbackRight'      => Nera_SAW_I18n::n_template( 'Right: +{k} ticket', 'Right: +{k} tickets' ),
 				'feedbackWrong'      => Nera_SAW_I18n::t( 'Wrong: 0 tickets' ),
 				'feedbackTimeout'    => Nera_SAW_I18n::t( 'Time’s up: 0 tickets' ),
+				'checkingAnswer'     => Nera_SAW_I18n::t( 'Checking your answer' ),
 				// Pre-run fallback only now (see stagePillLabel in App.vue) — the
 				// in-game stage bar pill and stage-break subtitle read the server's
 				// own combined, plural-aware sentence instead (slot.stage_label /
