@@ -390,9 +390,8 @@ async function abandonOnce() {
 // reload); pagehide (not beforeunload) so a cancelled native prompt never acts
 // on a run the player stayed on. Always a deliberate leave now, under either
 // policy — a page that is gone has nowhere left to show a Resume prompt to,
-// so there is nothing to hold for (see onVisibilityChange()/checkAfterReturn()
-// for the interruption this used to also cover: backgrounding the tab, which
-// is not the page going away).
+// so there is nothing to hold for (a backgrounded tab, which is not the page
+// going away, is syncAfterReturn()'s).
 function onPageHide() {
 	if ( abandonSent || ! runId.value || ! shouldBlockLeave() ) {
 		return;
@@ -401,125 +400,100 @@ function onPageHide() {
 	api.abandonBeacon( runId.value );
 }
 
-/* --- Interruption detection -------------------------------------------------
- * No periodic ping. The server learns a player may have been interrupted only
- * from real events — tab backgrounded then foregrounded again — checked once,
- * on return, rather than guessed at on a timer while nothing may have
- * happened at all. Losing network (`offline`) and a hard crash get no
- * client-side handling of their own; both fall through to the server's own
- * wall-clock sweep (finalize_stale()), exactly as an undetected drop always
- * has. See the grilling session this design came out of for why: any
- * periodic heartbeat short enough to matter against a 10-second question
- * timer stopped being worth its own request volume, and every attempt to
- * detect an interruption from client-held state (localStorage, the client's
- * own clock) can be defeated by a player who simply changes their system
- * clock — only the server's clock is not the player's to set.
+/* --- Interruption ----------------------------------------------------------
+ * No ping. The server's question deadline is the only clock (ADR 0042): a
+ * player who comes back to a live question past its deadline finds it scored as
+ * a timeout, the question sent ahead swapped and the next one on a full timer.
+ * The countdown is a 1 s interval that a frozen or backgrounded tab stops, so on
+ * a tab return the time left is recomputed from the wall clock (display only):
+ * inside the deadline the countdown is corrected and nothing is sent; past the
+ * deadline and its grace the page asks the server once (/resume) and paints the
+ * reply. Only the server decides what lapsed; a wrong device clock at worst
+ * sends one /resume that changes nothing, or falls back to the late answer.
  * ------------------------------------------------------------------------- */
 const resumePolicy = ( window.NeraSAW && window.NeraSAW.resumePolicy ) || 'resume';
 
-// A small "still here" ping while a run is on screen. It carries nothing but the run
-// id and only lets the server tell a player who is here from one who has gone.
-// One request in flight at a time, and never queued behind a slow one.
-const heartbeatSeconds = Number( ( window.NeraSAW && window.NeraSAW.heartbeatSeconds ) || 0 );
-let pingTimer = null;
-let pingInFlight = false;
+// Seconds the server accepts past a deadline (Nera_SAW_Constants::LATENCY_GRACE_SECONDS).
+const LATENCY_GRACE = 1.5;
 
-async function pingOnce() {
-	if ( pingInFlight || ! runId.value || ! quizSessionActive ) {
+// The server's last reading of a slot's clock, against the wall clock: performance.now()
+// and the interval both stall with a frozen page, Date.now() does not.
+let serverClock = null;
+function noteServerClock( slotNo, secondsLeft, at ) {
+	if ( ! slotNo || null === secondsLeft || undefined === secondsLeft ) {
 		return;
 	}
-	pingInFlight = true;
-	try {
-		const r = await api.heartbeat( runId.value );
-		// The server saw a gap (a long network stall, a sleeping laptop): handle it the
-		// way a tab regaining focus is handled.
-		if ( r && ( r.held || r.errored ) ) {
-			pingInFlight = false;
-			stopPing();
-			await checkAfterReturn();
-		}
-	} catch ( e ) {
-		// A missed ping is not an error: the next one tries again.
-	} finally {
-		pingInFlight = false;
-	}
+	const age = at ? performance.now() - at : 0;
+	serverClock = { slot: slotNo, left: Number( secondsLeft ), wallAt: Date.now() - age };
 }
 
-function startPing() {
-	if ( pingTimer || heartbeatSeconds < 1 || typeof window === 'undefined' ) {
-		return;
-	}
-	pingTimer = window.setInterval( pingOnce, heartbeatSeconds * 1000 );
+// Seconds left on the slot of the last reading, by the wall clock (negative once lapsed).
+function wallSecondsLeft() {
+	return serverClock ? serverClock.left - ( Date.now() - serverClock.wallAt ) / 1000 : null;
 }
 
-function stopPing() {
-	if ( pingTimer ) {
-		window.clearInterval( pingTimer );
-		pingTimer = null;
-	}
-}
-
-// Resume the run and carry on from the screen the player is on. The server swaps the
-// questions the player could read while away: a live question it replaced is loaded
-// again on the clock the reply gives it, and a reveal keeps its hold (onLeaveStay())
-// and moves on to the replaced next question from the cache. A question the server
-// kept stays on screen as it is.
+// The live question lapsed while the page was away: the server settles it and the page
+// paints the question it is on, on the clock the reply gives it. One request at a time.
+let resumeInFlight = false;
 async function resumeThen() {
-	const shownSlot = slot.slot_no;
-	const shownText = slot.question;
+	if ( resumeInFlight || ! runId.value ) {
+		return;
+	}
+	resumeInFlight = true;
+	locked.value = true;
+	clearTicker();
+	clearHold();
 	let reply;
 	try {
 		reply = await api.resumeRun( runId.value );
 	} catch ( e ) {
+		resumeInFlight = false;
 		return fail( e );
 	}
+	resumeInFlight = false;
 	const receivedAt = performance.now();
-	cacheSlotContent( reply && reply.slots );
-	startPing();
-	if ( 'question' === phase.value && reply && reply.next_slot === shownSlot ) {
-		const fresh = slotContentCache.get( shownSlot );
-		if ( fresh && 'question' in fresh && fresh.question !== shownText ) {
-			loadSlot( shownSlot, { seconds_left: reply.seconds_left, at: receivedAt } );
-		}
+	applyState( reply );
+	applyAnswered( reply.answered );
+	if ( 'finalized' === reply.status || ! reply.next_slot ) {
+		return toEnd();
 	}
+	loadSlot( reply.next_slot, { seconds_left: reply.seconds_left, at: receivedAt } );
 }
 
-// Tab regained focus: ask the server, once, whether anything actually
-// happened while it was away — never assumed from how long the client thinks
-// it was gone. A trivial glance away that never lapsed anything gets no
-// prompt at all; only a real, server-confirmed gap does.
-async function checkAfterReturn() {
-	if ( ! runId.value || ! quizSessionActive ) {
+function syncAfterReturn() {
+	if ( ! runId.value || ! quizSessionActive || resumeInFlight ) {
 		return;
 	}
-	try {
-		const r = await api.heartbeat( runId.value );
-		if ( r && r.errored ) {
-			const err = new Error( t( 'runClosed', 'This run was closed after it was interrupted. Please contact support and we will restore it.' ) );
-			err.code = 'saw_interrupted';
-			fail( err );
+	const left = wallSecondsLeft();
+	if ( null === left ) {
+		return;
+	}
+	if ( 'question' === phase.value && serverClock.slot === slot.slot_no ) {
+		if ( locked.value ) {
 			return;
 		}
-		if ( r && r.held ) {
-			const leave = await openLeaveDialog();
-			if ( leave ) {
-				await proceedLeave( toEnd );
-			} else {
-				await resumeThen();
-			}
+		if ( left > 0 ) {
+			slot.seconds_left = Math.max( 1, Math.round( left ) );
+			startCountdown();
+		} else if ( left > -LATENCY_GRACE ) {
+			// Still inside the grace: the empty answer is scored as any countdown at 0 is.
+			slot.seconds_left = 0;
+			clearTicker();
+			submit( '' );
+		} else {
+			resumeThen();
 		}
-		// Neither: nothing lapsed, continue exactly as if nothing happened.
-	} catch ( e ) {
-		// Best-effort — a failed check just tries again next time focus returns.
+	} else if ( 'reveal' === phase.value && serverClock.slot !== slot.slot_no && left <= -LATENCY_GRACE ) {
+		// The next question's clock ran out behind the reveal.
+		resumeThen();
 	}
 }
 
 function onVisibilityChange() {
 	if ( typeof document !== 'undefined' && 'visible' === document.visibilityState ) {
-		checkAfterReturn();
+		syncAfterReturn();
 	}
-	// Going hidden: deliberately does nothing — no request at all, which is the
-	// whole point of not polling.
+	// Going hidden sends nothing.
 }
 
 // The quiz bar's ×: the same Leave dialog; leaving ends the run and shows the results.
@@ -945,9 +919,10 @@ function fail( e ) {
 
 	// Report to the server Quiz Log (best-effort) so a client-side lock — the
 	// frozen screen with a stopped countdown — leaves a trace to troubleshoot.
-	// Not for an answer the server failed to save: it logged that itself, and a
-	// client_error marks the run errored, which would refuse the retry.
-	if ( ! e || e.code !== 'saw_answer_failed' ) {
+	// Not for a write the server failed and logged itself, nor for a Start that
+	// found another Start still running: a client_error marks the run errored,
+	// which would refuse the retry.
+	if ( ! e || ! [ 'saw_answer_failed', 'saw_resume_failed', 'saw_start_busy' ].includes( e.code ) ) {
 		api.logClient( {
 			event: stalled ? 'client_stall' : 'client_error',
 			run_id: runId.value || 0,
@@ -978,7 +953,6 @@ function retry() {
 	errorMsg.value = '';
 	canRetry.value = false;
 	quizSessionActive = true;
-	startPing();
 	setupNavigationGuards();
 	armNavigationGuard();
 	phase.value = 'loading';
@@ -1044,7 +1018,6 @@ function releaseNavigationGuard() {
 	// expires after we have abandoned would try to serve the next slot of a run
 	// that is already finalized.
 	clearHold();
-	stopPing();
 	navGuardActive = false;
 	disarmHistoryTrap();
 	teardownNavigationGuards();
@@ -1607,7 +1580,6 @@ async function start() {
 			return toEnd();
 		}
 		quizSessionActive = true;
-		startPing();
 		armNavigationGuard();
 		if ( props.leaveNow ) {
 			return leaveNowFlow();
@@ -1684,6 +1656,9 @@ async function loadSlot( slotNo, clock ) {
 	slot.slot_no = slotNo;
 	slot.timer_seconds = timerSeconds.value;
 	slot.seconds_left = countdownFrom( clock );
+	if ( clock ) {
+		noteServerClock( slotNo, clock.seconds_left, clock.at );
+	}
 	// The slot's stage, read on every slot so it never shows a stale one.
 	stageNo.value = ( cached && cached.stage_no ) || stageNo.value;
 	stageCount.value = ( cached && cached.stage_count ) || stageCount.value;
@@ -1713,7 +1688,15 @@ function startCountdown() {
 		ringAnchor = performance.now();
 		if ( slot.seconds_left <= 0 ) {
 			clearTicker();
-			if ( ! locked.value ) {
+			if ( locked.value ) {
+				return;
+			}
+			// A tick can fire after a freeze before the tab-return sync does: past the
+			// grace this is a lapse for /resume, not an empty answer.
+			const left = serverClock && serverClock.slot === slot.slot_no ? wallSecondsLeft() : null;
+			if ( null !== left && left <= -LATENCY_GRACE ) {
+				resumeThen();
+			} else {
 				submit( '' );
 			}
 		}
@@ -1818,8 +1801,12 @@ function commitAnswer( slotNo, option ) {
 		}
 		reply.receivedAt = performance.now();
 		// Cached here, not in submit(): with feedback off submit() does not wait for this.
-		if ( reply.ahead && run === runId.value ) {
-			cacheSlotContent( [ reply.ahead ] );
+		if ( run === runId.value ) {
+			// A late answer's reply also carries the swapped live question (slots).
+			cacheSlotContent( [ reply.ahead, ...( Array.isArray( reply.slots ) ? reply.slots : [] ) ].filter( Boolean ) );
+			if ( reply.next_slot ) {
+				noteServerClock( reply.next_slot, reply.seconds_left );
+			}
 		}
 		if ( 'finalized' === reply.status && ! completeRequest ) {
 			completeRequest = api.completeRun( runId.value );
@@ -1864,6 +1851,11 @@ async function submit( option ) {
 		commit.then( ( reply ) => {
 			if ( reply ) {
 				noteReply( reply );
+				// A late answer swapped the question already on screen.
+				const swapped = Array.isArray( reply.slots ) && reply.slots[ 0 ];
+				if ( swapped && 'question' === phase.value && slot.slot_no === swapped.slot_no ) {
+					loadSlot( swapped.slot_no, { seconds_left: reply.seconds_left, at: reply.receivedAt } );
+				}
 			}
 		} ).catch( ( e ) => {
 			if ( commitBroken ) {

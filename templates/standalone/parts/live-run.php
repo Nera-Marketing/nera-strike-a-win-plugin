@@ -7,8 +7,6 @@
  *
  *   live    a run is in progress. With Resume allowed: "Continue your run".
  *           Without it: a line saying a run is in progress, and no button.
- *   held    interrupted, held for the configured window (Resume allowed only):
- *           "Continue your run", with the time it is held until.
  *   closed  the last run was interrupted and closed for an administrator. A notice,
  *           and nothing else changes: the player's other runs can still be played.
  *
@@ -16,19 +14,16 @@
  * modal over the page, so it cannot be missed. Closing it (x, Escape or the backdrop)
  * does different things by state:
  *
- *   held    the player has decided not to continue: closing ENDS the run, exactly as
- *           "End run and see my results" does (a deliberate leave: the tickets earned so
- *           far are kept, it cannot be restored), and the popup does not come back.
  *   live    the run is being played in another window: closing only dismisses it. The
  *           slim banner stays, with the same action.
  *   closed  OK / close dismisses it; it is not shown again in the same browser session.
  *
- * Ending the run on purpose (closing a held run's popup, or "End run and see my results")
+ * Ending the run on purpose ("End run and see my results")
  * asks first, with the same kind of card the quiz shows when leaving mid-run.
  *
  * Without scripting the modal is simply there, and its buttons are links.
  *
- * While a run is live or held the screen never offers a new one: the caller hides its
+ * While a run is live the screen never offers a new one: the caller hides its
  * Play quiz and Buy a run controls when Nera_SAW_Run::blocks_new_run() is true.
  *
  * The buttons start the quiz in place on the play page (the launcher listens on the
@@ -69,15 +64,6 @@ if ( 'closed' === $saw_lr_state ) {
 } elseif ( ! $saw_lr_allow ) {
 	$saw_lr_title = __( 'Run in progress', 'nera-strikeawin' );
 	$saw_lr_body  = __( 'You have a run in progress. Finish it before you start another.', 'nera-strikeawin' );
-} elseif ( 'held' === $saw_lr_state ) {
-	$saw_lr_title = __( 'Your run was interrupted', 'nera-strikeawin' );
-	$saw_lr_body  = sprintf(
-		/* translators: %s: time of day */
-		__( 'Pick up where you left off. It is held for you until %s.', 'nera-strikeawin' ),
-		// `until` is the stored site-local wall clock read as UTC (the run table's own
-		// convention), so it is printed in UTC to show that same wall clock.
-		Nera_SAW_Date::clock( (int) $saw_lr['until'], new DateTimeZone( 'UTC' ) )
-	);
 } else {
 	$saw_lr_title = __( 'Run in progress', 'nera-strikeawin' );
 	$saw_lr_body  = __( 'Pick up where you left off.', 'nera-strikeawin' );
@@ -128,7 +114,7 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 </section>
 
 <?php if ( $saw_lr_modal ) : ?>
-<div class="saw-live-modal<?php echo 'closed' === $saw_lr_state ? ' saw-live-modal--closed' : ''; ?>" data-saw-live-modal="<?php echo esc_attr( $saw_lr_state . '-' . $saw_lr_run ); ?>"<?php if ( 'held' === $saw_lr_state ) : ?> data-saw-end-url="<?php echo esc_url( rest_url( Nera_SAW_Rest::NS . '/run/' . $saw_lr_run . '/abandon' ) ); ?>" data-saw-end-nonce="<?php echo esc_attr( wp_create_nonce( 'wp_rest' ) ); ?>"<?php endif; ?> role="dialog" aria-modal="true" aria-labelledby="saw-live-modal-title" aria-describedby="saw-live-modal-body">
+<div class="saw-live-modal<?php echo 'closed' === $saw_lr_state ? ' saw-live-modal--closed' : ''; ?>" data-saw-live-modal="<?php echo esc_attr( $saw_lr_state . '-' . $saw_lr_run ); ?>" role="dialog" aria-modal="true" aria-labelledby="saw-live-modal-title" aria-describedby="saw-live-modal-body">
 	<div class="saw-live-modal__backdrop" data-saw-live-close></div>
 	<div class="saw-live-confirm" data-saw-live-confirm hidden role="alertdialog" aria-modal="true" aria-labelledby="saw-live-confirm-title" aria-describedby="saw-live-confirm-body">
 		<div class="saw-live-confirm__backdrop" data-saw-live-confirm-stay></div>
@@ -152,9 +138,6 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 		</span>
 		<h2 class="saw-live-modal__title" id="saw-live-modal-title"><?php echo esc_html( $saw_lr_title ); ?></h2>
 		<p class="saw-live-modal__body" id="saw-live-modal-body"><?php echo esc_html( $saw_lr_body ); ?></p>
-		<?php if ( 'held' === $saw_lr_state ) : ?>
-			<p class="saw-live-modal__note"><?php esc_html_e( 'If you close this window the run ends. Tickets you have already won are kept.', 'nera-strikeawin' ); ?></p>
-		<?php endif; ?>
 		<div class="saw-live-modal__actions">
 			<?php if ( 'closed' === $saw_lr_state ) : ?>
 				<button type="button" class="saw-cta" data-saw-live-close><?php esc_html_e( 'OK', 'nera-strikeawin' ); ?></button>
@@ -193,31 +176,6 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 		if ( first ) { first.focus(); }
 	}
 
-	var endUrl = modal.getAttribute( 'data-saw-end-url' );
-	var endNonce = modal.getAttribute( 'data-saw-end-nonce' );
-	var ending = false;
-
-	// Closing a held run's popup ends the run, as the player chose not to continue it.
-	function endRun() {
-		if ( ending ) { return; }
-		ending = true;
-		modal.classList.add( 'is-ending' );
-		var card = modal.querySelector( '.saw-live-modal__card' );
-		if ( card ) { card.setAttribute( 'aria-busy', 'true' ); }
-		var done = function () { window.location.reload(); };
-		var failed = function () { ending = false; modal.classList.remove( 'is-ending' ); if ( card ) { card.removeAttribute( 'aria-busy' ); } hide(); };
-		try {
-			window.fetch( endUrl, {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: { 'X-WP-Nonce': endNonce, 'Content-Type': 'application/json' },
-				body: '{}'
-			} ).then( function ( r ) { return r.ok ? done() : failed(); } ).catch( failed );
-		} catch ( e ) {
-			failed();
-		}
-	}
-
 	var seen = false;
 	try { seen = closedNotice && '1' === window.sessionStorage.getItem( key ); } catch ( e ) {}
 	if ( seen ) { hide(); } else { show(); }
@@ -254,7 +212,7 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 		}
 
 		if ( t.closest( '[data-saw-live-close]' ) ) {
-			if ( endUrl ) { ask( endRun ); } else { close(); }
+			close();
 			return;
 		}
 
@@ -279,7 +237,7 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 	document.addEventListener( 'keydown', function ( e ) {
 		if ( 'Escape' !== e.key || modal.hidden ) { return; }
 		if ( ! confirmEl.hidden ) { stay(); return; }
-		if ( endUrl ) { ask( endRun ); } else { close(); }
+		close();
 	} );
 }() );
 </script>

@@ -258,13 +258,7 @@ class Nera_SAW_Frontend {
 			'showAnswerFeedback' => $feedback_on ? 1 : 0,
 			'timerWarnSeconds'   => Nera_SAW_Constants::timer_warn_seconds(),
 			'feedbackSeconds'    => Nera_SAW_Constants::feedback_seconds(),
-			// Interrupted runs (ADR 0030). The client no longer pings on a timer —
-			// see App.vue's checkAfterReturn() — so this only decides what a
-			// backgrounded-then-foregrounded tab means: under 'resume' it may offer
-			// Resume; under 'close' a real gap always abandons.
 			'resumePolicy'       => Nera_SAW_Mode::allows_resume() ? 'resume' : 'close',
-			// Seconds between the small "still here" pings while a run is on screen; 0 = none.
-			'heartbeatSeconds'   => Nera_SAW_Constants::heartbeat_seconds(),
 			'playableLanguages'  => $languages,
 			'languageNames'      => $language_names,
 			// Pre-run stage header data — see the comment above where these are
@@ -636,7 +630,7 @@ class Nera_SAW_Frontend {
 			$runs  = (int) $row['total'];
 			$live  = isset( $live_runs[ (int) $competition_id ] ) ? $live_runs[ (int) $competition_id ]['state'] : 'none';
 
-			if ( 'live' === $live || 'held' === $live ) {
+			if ( 'live' === $live ) {
 				$runs_text = __( 'Run in progress', 'nera-strikeawin' );
 				$cta_text  = Nera_SAW_Mode::allows_resume() ? __( 'Continue your run', 'nera-strikeawin' ) : __( 'Open', 'nera-strikeawin' );
 			} elseif ( 'closed' === $live ) {

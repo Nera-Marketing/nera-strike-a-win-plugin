@@ -73,13 +73,7 @@ export const api = {
 	abandonRun( runId ) {
 		return request( `/run/${ runId }/abandon`, 'POST', {}, 60000 );
 	},
-	// The client is still here — checked once, when a backgrounded tab regains
-	// focus, not on a timer (App.vue's checkAfterReturn()). The server derives
-	// "interrupted"/"held" from how stale last_seen_at already is by then.
-	heartbeat( runId ) {
-		return request( `/run/${ runId }/heartbeat`, 'POST', {}, 8000 );
-	},
-	// Pick an interrupted run back up.
+	// Pick a run back up after its live question lapsed (App.vue's syncAfterReturn()).
 	resumeRun( runId ) {
 		return request( `/run/${ runId }/resume`, 'POST', {} );
 	},
