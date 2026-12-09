@@ -459,16 +459,29 @@ function stopPing() {
 	}
 }
 
-// Resume the run and carry on from the screen the player is on: the question keeps the
-// seconds it has left and a reveal its hold (onLeaveStay()). Reloading the slot here would
-// put an answered question back on screen, or give a live one a fresh full timer.
+// Resume the run and carry on from the screen the player is on. The server swaps the
+// questions the player could read while away: a live question it replaced is loaded
+// again on the clock the reply gives it, and a reveal keeps its hold (onLeaveStay())
+// and moves on to the replaced next question from the cache. A question the server
+// kept stays on screen as it is.
 async function resumeThen() {
+	const shownSlot = slot.slot_no;
+	const shownText = slot.question;
+	let reply;
 	try {
-		await api.resumeRun( runId.value );
+		reply = await api.resumeRun( runId.value );
 	} catch ( e ) {
 		return fail( e );
 	}
+	const receivedAt = performance.now();
+	cacheSlotContent( reply && reply.slots );
 	startPing();
+	if ( 'question' === phase.value && reply && reply.next_slot === shownSlot ) {
+		const fresh = slotContentCache.get( shownSlot );
+		if ( fresh && 'question' in fresh && fresh.question !== shownText ) {
+			loadSlot( shownSlot, { seconds_left: reply.seconds_left, at: receivedAt } );
+		}
+	}
 }
 
 // Tab regained focus: ask the server, once, whether anything actually

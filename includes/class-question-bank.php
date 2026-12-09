@@ -396,6 +396,43 @@ class Nera_SAW_Question_Bank {
 	}
 
 	/**
+	 * One question for a level, to replace a slot's question on a resume.
+	 *
+	 * Unseen questions first; when the level has none left, a seen one, as
+	 * draw_for_run() falls back. Nothing is marked seen here: the caller does that
+	 * once the replacement is actually written.
+	 *
+	 * @param string $level_key      Level.
+	 * @param int    $competition_id Competition product ID (its categories scope the draw).
+	 * @param int    $user_id        Player.
+	 * @param int[]  $exclude        Question IDs that must not come back.
+	 * @param string $lang           The run's language, or '' for the ambient scope.
+	 * @return array{question_id:int, was_seen:int}|null Null when nothing is left to draw.
+	 */
+	public static function draw_replacement( $level_key, $competition_id, $user_id, array $exclude, $lang = '' ) {
+		$cat_terms = self::product_category_ids( (int) $competition_id );
+		$exclude   = array_map( 'intval', $exclude );
+		$lang      = sanitize_key( (string) $lang );
+
+		$ids = self::query_level( (string) $level_key, $cat_terms, (int) $user_id, 1, $exclude, false, $lang );
+		if ( $ids ) {
+			return array(
+				'question_id' => (int) $ids[0],
+				'was_seen'    => 0,
+			);
+		}
+		$ids = self::query_level( (string) $level_key, $cat_terms, (int) $user_id, 1, $exclude, true, $lang );
+		if ( $ids ) {
+			$seen = in_array( (int) $ids[0], self::seen_ids( (int) $user_id ), true );
+			return array(
+				'question_id' => (int) $ids[0],
+				'was_seen'    => $seen ? 1 : 0,
+			);
+		}
+		return null;
+	}
+
+	/**
 	 * Query up to $limit question IDs for a level (current language via WPML/Polylang).
 	 *
 	 * @param string $level_key   Level.

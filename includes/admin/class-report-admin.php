@@ -477,7 +477,7 @@ class Nera_SAW_Report_Admin {
 		if ( $resumes > 0 ) {
 			$given = (int) $run->resumed_seconds;
 			$value = $resumes . '×' . ( $given > 0 ? ' · ' . $given . 's' : '' );
-			self::stat( __( 'Resumed · time given back', 'nera-strikeawin' ), $value, 'amber' );
+			self::stat( __( 'Resumed', 'nera-strikeawin' ), $value, 'amber' );
 		}
 		/* translators: 1: repeated questions, 2: repeated questions answered correctly. */
 		self::stat( __( 'Repeats', 'nera-strikeawin' ), sprintf( __( '%1$d · correct %2$d', 'nera-strikeawin' ), $repeats, $rep_right ), Nera_SAW_Question_Bank::repeat_flagged( $repeats, $rep_right ) ? 'red' : '' );

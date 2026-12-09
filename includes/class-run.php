@@ -2930,13 +2930,12 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * Resume a held run: give the live question back exactly the time it had when
-	 * the last heartbeat arrived, and let the run's own wall clock skip the time
-	 * spent away.
+	 * Resume a held run: the questions the player could read are swapped for
+	 * fresh ones, the live one on a full timer, and the run's own wall clock skips
+	 * the time spent away (see thaw()).
 	 *
-	 * The interrupted question keeps its remaining time, not a fresh full timer —
-	 * a fresh one would let a player see a question, leave, look the answer up and
-	 * come back (ADR 0030).
+	 * Giving the old question its remaining time instead would let a player see a
+	 * question, leave, look the answer up and come back with the time intact.
 	 *
 	 * @param int $run_id  Run ID.
 	 * @param int $user_id Acting user.
@@ -2992,6 +2991,13 @@ class Nera_SAW_Run {
 	/**
 	 * Unfreeze a held run.
 	 *
+	 * The player may have looked up the questions they could read while the run
+	 * was held, so the first two unanswered slots (the live one and the one sent
+	 * ahead: the only ones whose text can have reached the browser) get fresh
+	 * questions of the same level. A swapped live slot loses its clock and is
+	 * stamped again, with a full timer, when the reply is built. A live slot the
+	 * bank cannot swap keeps the seconds it had at the last heartbeat.
+	 *
 	 * @param object $run Run row (must be held).
 	 * @return object The run, refreshed.
 	 */
@@ -3003,23 +3009,58 @@ class Nera_SAW_Run {
 		$now_ts = self::ts( $now );
 		$seen   = self::ts( $run->last_seen_at );
 		$held   = max( 0, $now_ts - $seen );
+		$config = json_decode( (string) $run->config_snapshot, true );
+		$config = is_array( $config ) ? $config : array();
+		$lang   = isset( $config['language'] ) ? (string) $config['language'] : (string) $run->language;
 
-		// The question that was on screen: served, unanswered. Its clock stopped at
-		// the last heartbeat, so it gets back what it had left then.
-		$live = $wpdb->get_row(
+		$open = (array) $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT * FROM {$slots} WHERE run_id = %d AND answered_at IS NULL AND served_at IS NOT NULL AND deadline_at IS NOT NULL ORDER BY slot_no ASC LIMIT 1",
+				"SELECT * FROM {$slots} WHERE run_id = %d AND answered_at IS NULL ORDER BY slot_no ASC LIMIT 2",
 				(int) $run->id
 			)
 		);
+
+		// The question that was on screen: served, unanswered. Its clock stopped at
+		// the last heartbeat.
+		$live      = ( $open && $open[0]->served_at && $open[0]->deadline_at ) ? $open[0] : null;
 		$remaining = 0;
 		if ( $live ) {
 			// A slot stamped for after the answer reveal can have its clock start after
 			// the last heartbeat, so deadline - seen may exceed one timer; one timer is
 			// the most a question ever has.
-			$config    = json_decode( (string) $run->config_snapshot, true );
-			$remaining = min( self::timer_for( is_array( $config ) ? $config : array() ), max( 0, self::ts( $live->deadline_at ) - $seen ) );
+			$remaining = min( self::timer_for( $config ), max( 0, self::ts( $live->deadline_at ) - $seen ) );
 		}
+
+		// Drawn before the claim, so the transaction below holds its row lock only
+		// for the writes. A request that loses the claim drew for nothing and writes
+		// nothing.
+		$exclude = self::resume_exclude_ids( $run );
+		$swaps   = array();
+		$failed  = array();
+		foreach ( $open as $slot ) {
+			// Out of time before the hold: it is scored as timed out, not replaced.
+			if ( $live && (int) $slot->id === (int) $live->id && $remaining < 1 ) {
+				continue;
+			}
+			$pick = Nera_SAW_Question_Bank::draw_replacement( (string) $slot->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang );
+			if ( ! $pick ) {
+				$failed[] = (int) $slot->slot_no;
+				continue;
+			}
+			$exclude[] = (int) $pick['question_id'];
+			$swaps[]   = array(
+				'slot'     => $slot,
+				'new'      => (int) $pick['question_id'],
+				'was_seen' => (int) $pick['was_seen'],
+			);
+		}
+		$live_swapped = false;
+		foreach ( $swaps as $swap ) {
+			if ( $live && (int) $swap['slot']->id === (int) $live->id ) {
+				$live_swapped = true;
+			}
+		}
+		$given = ( $live && ! $live_swapped ) ? (int) $remaining : 0;
 
 		$expires = '';
 		if ( $run->expires_at ) {
@@ -3027,26 +3068,61 @@ class Nera_SAW_Run {
 		}
 
 		// Two resumes of one held run can arrive together. Only the request whose
-		// UPDATE still finds the held heartbeat counts the resume and moves the
-		// clock; its row lock holds the other requests back until the slot deadline
-		// has moved too, so none of them can score the held question as timed out.
+		// UPDATE still finds the held heartbeat counts the resume, swaps the
+		// questions and moves the clock; its row lock holds the other requests back
+		// until the slots are written, so none of them can score the held question
+		// as timed out or serve the old text.
 		$wpdb->query( 'START TRANSACTION' );
 		$claimed = $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE {$runs} SET last_seen_at = %s, resume_count = resume_count + 1, resumed_seconds = resumed_seconds + %d{$expires} WHERE id = %d AND last_seen_at = %s", // phpcs:ignore WordPress.DB.PreparedSQL
 				$now,
-				(int) $remaining,
+				$given,
 				(int) $run->id,
 				(string) $run->last_seen_at
 			)
 		);
 		$moved = 1 === (int) $claimed;
-		if ( $moved && $live ) {
+		foreach ( $swaps as $swap ) {
+			if ( ! $moved ) {
+				break;
+			}
+			$moved = false !== self::update_slot(
+				(int) $swap['slot']->id,
+				array(
+					'question_id'       => $swap['new'],
+					'question_snapshot' => null,
+					'was_seen'          => $swap['was_seen'],
+					'served_at'         => null,
+					'deadline_at'       => null,
+				),
+				array( 'answered_at' => null )
+			);
+		}
+		if ( $moved && $live && ! $live_swapped ) {
 			$moved = false !== $wpdb->update( $slots, array( 'deadline_at' => gmdate( 'Y-m-d H:i:s', $now_ts + $remaining ) ), array( 'id' => (int) $live->id ) );
 		}
 		$wpdb->query( $moved ? 'COMMIT' : 'ROLLBACK' );
 
+		if ( $moved && $swaps ) {
+			// The old questions' text reached the browser too.
+			$marked = array();
+			foreach ( $swaps as $swap ) {
+				$marked[] = (int) $swap['slot']->question_id;
+				$marked[] = $swap['new'];
+			}
+			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, $marked );
+		}
+
 		if ( $moved && class_exists( 'Nera_SAW_Log' ) ) {
+			$logged = array();
+			foreach ( $swaps as $swap ) {
+				$logged[] = array(
+					'slot_no' => (int) $swap['slot']->slot_no,
+					'old'     => (int) $swap['slot']->question_id,
+					'new'     => $swap['new'],
+				);
+			}
 			Nera_SAW_Log::add(
 				'run_resume',
 				array(
@@ -3055,10 +3131,13 @@ class Nera_SAW_Run {
 					'tier_key'       => (string) $run->tier_key,
 					'user_id'        => (int) $run->user_id,
 					'slot_no'        => $live ? (int) $live->slot_no : 0,
-					'message'        => sprintf( 'Interrupted run resumed after %d s held, %d s given back', $held, (int) $remaining ),
+					'message'        => sprintf( 'Interrupted run resumed after %d s held, %d questions swapped, %d s given back', $held, count( $swaps ), $given ),
 					'context'        => array(
 						'held_seconds'     => $held,
-						'restored_seconds' => (int) $remaining,
+						'restored_seconds' => $given,
+						'swapped'          => count( $swaps ),
+						'swaps'            => $logged,
+						'swap_failed'      => $failed,
 					),
 				)
 			);
@@ -3066,6 +3145,33 @@ class Nera_SAW_Run {
 
 		$fresh = self::get_run( (int) $run->id );
 		return $fresh ? $fresh : $run;
+	}
+
+	/**
+	 * Questions a resume must not draw: every question in the run, and every one
+	 * an earlier resume of it swapped out (the player has read those).
+	 *
+	 * @param object $run Run row.
+	 * @return int[]
+	 */
+	private static function resume_exclude_ids( $run ) {
+		global $wpdb;
+		$t   = Nera_SAW_Database::table( 'run_slots' );
+		$ids = array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( "SELECT question_id FROM {$t} WHERE run_id = %d", (int) $run->id ) ) );
+		if ( class_exists( 'Nera_SAW_Log' ) ) {
+			foreach ( Nera_SAW_Log::for_run( (int) $run->id ) as $row ) {
+				if ( 'run_resume' !== (string) $row->event ) {
+					continue;
+				}
+				$ctx = json_decode( (string) $row->context, true );
+				foreach ( (array) ( is_array( $ctx ) && isset( $ctx['swaps'] ) ? $ctx['swaps'] : array() ) as $swap ) {
+					if ( isset( $swap['old'] ) ) {
+						$ids[] = (int) $swap['old'];
+					}
+				}
+			}
+		}
+		return array_values( array_unique( $ids ) );
 	}
 
 	/**
