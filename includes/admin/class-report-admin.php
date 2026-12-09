@@ -373,6 +373,15 @@ class Nera_SAW_Report_Admin {
 
 		echo '<div class="saw-card">';
 		echo '<h2 class="saw-card__head">' . esc_html__( 'Quiz submissions', 'nera-strikeawin' ) . '</h2>';
+		$rule = Nera_SAW_Question_Bank::repeat_flag_rule();
+		echo '<p class="saw-muted">' . esc_html(
+			sprintf(
+				/* translators: 1: minimum correct repeats, 2: minimum share of repeats correct, in percent. */
+				__( 'Repeats: a run is flagged when at least %1$d repeated questions are answered correctly and at least %2$d%% of its repeats are correct.', 'nera-strikeawin' ),
+				$rule['min_correct'],
+				(int) round( $rule['min_ratio'] * 100 )
+			)
+		) . '</p>';
 		echo '<form method="get">';
 		echo '<input type="hidden" name="page" value="' . esc_attr( self::SLUG ) . '">';
 		echo '<input type="hidden" name="competition" value="' . (int) $competition_id . '">';
@@ -405,7 +414,13 @@ class Nera_SAW_Report_Admin {
 		$slots = self::backfill_slot_numbers( $slots, $run );
 
 		$answered   = 0;
+		$repeats    = 0;
+		$rep_right  = 0;
 		foreach ( $slots as $s ) {
+			if ( ! empty( $s->was_seen ) ) {
+				$repeats++;
+				$rep_right += $s->is_correct ? 1 : 0;
+			}
 			list( $s->chosen_text, $s->correct_text ) = self::answer_texts( $s );
 			if ( null !== $s->chosen_text && '' !== (string) $s->chosen_text ) {
 				$answered++;
@@ -462,6 +477,8 @@ class Nera_SAW_Report_Admin {
 			$value = $resumes . '×' . ( $given > 0 ? ' · ' . $given . 's' : '' );
 			self::stat( __( 'Resumed · time given back', 'nera-strikeawin' ), $value, 'amber' );
 		}
+		/* translators: 1: repeated questions, 2: repeated questions answered correctly. */
+		self::stat( __( 'Repeats', 'nera-strikeawin' ), sprintf( __( '%1$d · correct %2$d', 'nera-strikeawin' ), $repeats, $rep_right ), Nera_SAW_Question_Bank::repeat_flagged( $repeats, $rep_right ) ? 'red' : '' );
 		echo '</div>';
 
 		echo '<div class="saw-card">';
@@ -484,6 +501,9 @@ class Nera_SAW_Report_Admin {
 				echo '<a href="' . esc_url( $editlnk ) . '" target="_blank">' . esc_html( $qtext ) . '</a>';
 			} else {
 				echo esc_html( $qtext );
+			}
+			if ( ! empty( $s->was_seen ) ) {
+				echo ' <span class="saw-pill saw-pill--orange" style="margin-left:8px">' . esc_html__( 'Repeat', 'nera-strikeawin' ) . '</span>';
 			}
 			echo '</div>';
 

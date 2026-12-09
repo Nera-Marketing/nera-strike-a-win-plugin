@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class Nera_SAW_Database {
 
-	const DB_VERSION = '0.12.0';
+	const DB_VERSION = '0.13.0';
 	const OPTION_KEY = 'nera_saw_db_version';
 
 	/**
@@ -151,6 +151,7 @@ CREATE TABLE {$run_slots} (
   chosen_text text DEFAULT NULL,
   correct_text text DEFAULT NULL,
   awarded_numbers longtext DEFAULT NULL,
+  was_seen tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   UNIQUE KEY run_slot (run_id, slot_no),
   KEY question_id (question_id)

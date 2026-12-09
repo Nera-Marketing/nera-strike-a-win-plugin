@@ -24,6 +24,13 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 	private $competition_id;
 
 	/**
+	 * Repeat counts for the runs on this page, keyed by run ID.
+	 *
+	 * @var array<int,array{repeats:int,correct:int}>
+	 */
+	private $repeats = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param int $competition_id Competition.
@@ -105,11 +112,16 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 			$params  = array_merge( $params, $user_ids );
 		}
 
-		// Free runs whose player's free grant on this competition shares an IP or device with another.
+		// Free runs whose player's free grant on this competition shares an IP or device with another,
+		// or runs that meet the repeat flag rule (same rule as Nera_SAW_Question_Bank::repeat_flagged()).
 		if ( self::flagged_only() ) {
-			$where[]  = "order_id = 0 AND user_id IN ( SELECT g.user_id FROM " . Nera_SAW_Database::table( 'run_grants' ) . " g WHERE g.source = %s AND g.competition_id = %d AND g.review <> '' )";
+			$rule     = Nera_SAW_Question_Bank::repeat_flag_rule();
+			$where[]  = "( ( order_id = 0 AND user_id IN ( SELECT g.user_id FROM " . Nera_SAW_Database::table( 'run_grants' ) . " g WHERE g.source = %s AND g.competition_id = %d AND g.review <> '' ) )"
+				. ' OR id IN ( SELECT s.run_id FROM ' . Nera_SAW_Database::table( 'run_slots' ) . ' s WHERE s.was_seen = 1 GROUP BY s.run_id HAVING SUM(s.is_correct = 1) >= %d AND SUM(s.is_correct = 1) / COUNT(*) >= %f ) )';
 			$params[] = Nera_SAW_Run_Grants::SOURCE_FREE;
 			$params[] = $this->competition_id;
+			$params[] = $rule['min_correct'];
+			$params[] = $rule['min_ratio'];
 		}
 
 		$where_sql = implode( ' AND ', $where );
@@ -119,6 +131,7 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 		$sql          = "SELECT * FROM {$runs} WHERE {$where_sql} ORDER BY id DESC LIMIT %d OFFSET %d";
 		$params_page  = array_merge( $params, array( $per_page, $offset ) );
 		$this->items  = $wpdb->get_results( $wpdb->prepare( $sql, $params_page ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$this->repeats = Nera_SAW_Question_Bank::repeat_counts( wp_list_pluck( (array) $this->items, 'id' ) );
 
 		$this->set_pagination_args( array( 'total_items' => $total, 'per_page' => $per_page, 'total_pages' => (int) ceil( $total / $per_page ) ) );
 		$this->_column_headers = array( $this->get_columns(), array(), array() );
@@ -305,18 +318,24 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 	}
 
 	/**
-	 * Review column: why a free run's entry is flagged; empty otherwise.
+	 * Review column: why a free run's entry is flagged, and a "Repeats" pill for any run
+	 * that meets the repeat flag rule; empty otherwise.
 	 *
 	 * @param object $item Run row.
 	 * @return string
 	 */
 	public function column_review( $item ) {
-		if ( (int) $item->order_id > 0 ) {
-			return '';
+		$out = '';
+		if ( 0 === (int) $item->order_id ) {
+			$grant = Nera_SAW_Run_Grants::free_grant( (int) $item->user_id, (int) $item->competition_id );
+			$label = ( $grant && isset( $grant->review ) ) ? Nera_SAW_Free_Review::label( $grant->review ) : '';
+			$out  .= '' === $label ? '' : '<span class="saw-pill saw-pill--red">' . esc_html( $label ) . '</span>';
 		}
-		$grant = Nera_SAW_Run_Grants::free_grant( (int) $item->user_id, (int) $item->competition_id );
-		$label = ( $grant && isset( $grant->review ) ) ? Nera_SAW_Free_Review::label( $grant->review ) : '';
-		return '' === $label ? '' : '<span class="saw-pill saw-pill--red">' . esc_html( $label ) . '</span>';
+		$rep = isset( $this->repeats[ (int) $item->id ] ) ? $this->repeats[ (int) $item->id ] : null;
+		if ( $rep && Nera_SAW_Question_Bank::repeat_flagged( $rep['repeats'], $rep['correct'] ) ) {
+			$out .= ( '' === $out ? '' : ' ' ) . '<span class="saw-pill saw-pill--red">' . esc_html__( 'Repeats', 'nera-strikeawin' ) . '</span>';
+		}
+		return $out;
 	}
 
 	/**

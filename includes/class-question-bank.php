@@ -132,6 +132,10 @@ class Nera_SAW_Question_Bank {
 		// Which is to say the ladder shape was there all along, and the shuffle below
 		// was the only thing destroying it. See ADR 0019.
 		$per_level = array(); // level_key => { ids: [...], reward: int }
+		// Read before the draw: a slot whose question is already in the ledger (or comes
+		// from the seen fallback, which only returns ledger questions) is a repeat, and
+		// the Report flags runs that score mostly on repeats.
+		$seen      = array_flip( self::seen_ids( (int) $user_id ) );
 		$bag       = array(); // one level_key entry per remaining question.
 		foreach ( Nera_SAW_Constants::ladder() as $level ) {
 			$key = $level['key'];
@@ -209,6 +213,7 @@ class Nera_SAW_Question_Bank {
 				'level_key'   => $key,
 				'question_id' => $qid,
 				'reward_base' => (int) $per_level[ $key ]['reward'],
+				'was_seen'    => isset( $seen[ $qid ] ) ? 1 : 0,
 			);
 		}
 
@@ -435,5 +440,82 @@ class Nera_SAW_Question_Bank {
 			self::delete( (int) $id );
 		}
 		return count( $ids );
+	}
+
+	/**
+	 * The repeat flag rule: a run is flagged when at least `min_correct` repeated
+	 * questions were answered correctly and at least `min_ratio` of its repeats were.
+	 *
+	 * @return array{min_correct:int,min_ratio:float}
+	 */
+	public static function repeat_flag_rule() {
+		$rule = apply_filters(
+			'nera_saw_repeat_flag_rule',
+			array(
+				'min_correct' => 3,
+				'min_ratio'   => 0.8,
+			)
+		);
+		$rule = is_array( $rule ) ? $rule : array();
+		return array(
+			'min_correct' => max( 1, absint( $rule['min_correct'] ?? 3 ) ),
+			'min_ratio'   => min( 1.0, max( 0.0, (float) ( $rule['min_ratio'] ?? 0.8 ) ) ),
+		);
+	}
+
+	/**
+	 * Whether repeat counts meet the repeat flag rule.
+	 *
+	 * @param int $repeats Repeated slots.
+	 * @param int $correct Repeated slots answered correctly.
+	 * @return bool
+	 */
+	public static function repeat_flagged( $repeats, $correct ) {
+		$rule    = self::repeat_flag_rule();
+		$repeats = (int) $repeats;
+		$correct = (int) $correct;
+		return $repeats > 0 && $correct >= $rule['min_correct'] && $correct / $repeats >= $rule['min_ratio'];
+	}
+
+	/**
+	 * Repeat counts for several runs in one query.
+	 *
+	 * @param int[] $run_ids Run IDs.
+	 * @return array<int,array{repeats:int,correct:int}> Keyed by run ID; runs without repeats are absent.
+	 */
+	public static function repeat_counts( array $run_ids ) {
+		global $wpdb;
+		$run_ids = array_values( array_filter( array_map( 'intval', $run_ids ) ) );
+		if ( empty( $run_ids ) ) {
+			return array();
+		}
+		$table = Nera_SAW_Database::table( 'run_slots' );
+		$in    = implode( ',', array_fill( 0, count( $run_ids ), '%d' ) );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT run_id, COUNT(*) AS repeats, COALESCE(SUM(is_correct = 1), 0) AS correct FROM {$table} WHERE was_seen = 1 AND run_id IN ({$in}) GROUP BY run_id", $run_ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$out   = array();
+		foreach ( (array) $rows as $r ) {
+			$out[ (int) $r->run_id ] = array(
+				'repeats' => (int) $r->repeats,
+				'correct' => (int) $r->correct,
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Repeat stats for one run.
+	 *
+	 * @param int $run_id Run ID.
+	 * @return array{repeats:int,correct:int,flagged:bool}
+	 */
+	public static function repeat_stats( $run_id ) {
+		$counts  = self::repeat_counts( array( (int) $run_id ) );
+		$repeats = isset( $counts[ (int) $run_id ] ) ? $counts[ (int) $run_id ]['repeats'] : 0;
+		$correct = isset( $counts[ (int) $run_id ] ) ? $counts[ (int) $run_id ]['correct'] : 0;
+		return array(
+			'repeats' => $repeats,
+			'correct' => $correct,
+			'flagged' => self::repeat_flagged( $repeats, $correct ),
+		);
 	}
 }

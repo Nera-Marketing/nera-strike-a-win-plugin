@@ -2411,8 +2411,9 @@ class Nera_SAW_Run {
 				'level_key'   => (string) $slot['level_key'],
 				'question_id' => (int) $slot['question_id'],
 				'reward_base' => (int) $slot['reward_base'],
+				'was_seen'    => empty( $slot['was_seen'] ) ? 0 : 1,
 			),
-			array( '%d', '%d', '%s', '%d', '%d' )
+			array( '%d', '%d', '%s', '%d', '%d', '%d' )
 		);
 	}
 
