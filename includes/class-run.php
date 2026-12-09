@@ -1049,7 +1049,7 @@ class Nera_SAW_Run {
 			'result'         => array(
 				'slot_no'       => (int) $slot_no,
 				'correct'       => (bool) $correct,
-				'timed_out'     => (bool) $timed_out,
+				'timed_out'     => ( 'timeout' === $outcome ),
 				'spins_awarded' => (int) $awarded,
 				// The correct option, for the Answer reveal (ADR 0017). serve_slot()
 				// never sends this; it is disclosed only here, after the slot has been
