@@ -433,6 +433,12 @@ class Nera_SAW_Report_Admin {
 		self::stat( __( 'Answered', 'nera-strikeawin' ), (int) $answered . ' / ' . (int) $total, 'green' );
 		self::stat( __( 'Unanswered', 'nera-strikeawin' ), (int) $unanswered . ' / ' . (int) $total, 'red' );
 		self::stat( __( 'Tier', 'nera-strikeawin' ), '' !== $tier_label ? $tier_label : '—', 'blue' );
+		$resumes = isset( $run->resume_count ) ? (int) $run->resume_count : 0;
+		if ( $resumes > 0 ) {
+			$given = (int) $run->resumed_seconds;
+			$value = $resumes . '×' . ( $given > 0 ? ' · ' . $given . 's' : '' );
+			self::stat( __( 'Resumed · time given back', 'nera-strikeawin' ), $value, 'amber' );
+		}
 		echo '</div>';
 
 		echo '<div class="saw-card">';

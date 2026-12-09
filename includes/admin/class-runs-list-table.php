@@ -202,6 +202,32 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 	 * @return string
 	 */
 	public function column_status( $item ) {
+		return $this->status_pill( $item ) . self::resumed_pill( $item );
+	}
+
+	/**
+	 * "Resumed n×" pill for a run the player resumed after it was held.
+	 *
+	 * @param object $item Run row.
+	 * @return string
+	 */
+	private static function resumed_pill( $item ) {
+		$n = isset( $item->resume_count ) ? (int) $item->resume_count : 0;
+		if ( $n < 1 ) {
+			return '';
+		}
+		/* translators: %d: how many times the run was resumed */
+		$label = sprintf( __( 'Resumed %d×', 'nera-strikeawin' ), $n );
+		return '<br><span class="saw-pill saw-pill--orange" style="margin-top:4px">' . esc_html( $label ) . '</span>';
+	}
+
+	/**
+	 * The run's status pill.
+	 *
+	 * @param object $item Run row.
+	 * @return string
+	 */
+	private function status_pill( $item ) {
 		$status     = (string) $item->status;
 		$end_reason = isset( $item->end_reason ) ? (string) $item->end_reason : '';
 

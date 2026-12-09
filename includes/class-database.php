@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class Nera_SAW_Database {
 
-	const DB_VERSION = '0.10.0';
+	const DB_VERSION = '0.11.0';
 	const OPTION_KEY = 'nera_saw_db_version';
 
 	/**
@@ -120,6 +120,8 @@ CREATE TABLE {$runs} (
   finalized_at datetime DEFAULT NULL,
   expires_at datetime DEFAULT NULL,
   last_seen_at datetime DEFAULT NULL,
+  resume_count int(10) unsigned NOT NULL DEFAULT 0,
+  resumed_seconds int(10) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   KEY user_id (user_id),
   KEY competition_id (competition_id),

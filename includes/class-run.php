@@ -2857,19 +2857,6 @@ class Nera_SAW_Run {
 
 		if ( self::pending_info( $run ) ) {
 			$run = self::thaw( $run );
-
-			if ( class_exists( 'Nera_SAW_Log' ) ) {
-				Nera_SAW_Log::add(
-					'run_resume',
-					array(
-						'run_id'         => (int) $run->id,
-						'competition_id' => (int) $run->competition_id,
-						'tier_key'       => (string) $run->tier_key,
-						'user_id'        => (int) $run->user_id,
-						'message'        => 'Interrupted run resumed',
-					)
-				);
-			}
 		} else {
 			self::update_run( (int) $run_id, array( 'last_seen_at' => current_time( 'mysql' ) ) );
 		}
@@ -2902,10 +2889,12 @@ class Nera_SAW_Run {
 	 */
 	private static function thaw( $run ) {
 		global $wpdb;
+		$runs   = Nera_SAW_Database::table( 'runs' );
 		$slots  = Nera_SAW_Database::table( 'run_slots' );
 		$now    = current_time( 'mysql' );
 		$now_ts = self::ts( $now );
 		$seen   = self::ts( $run->last_seen_at );
+		$held   = max( 0, $now_ts - $seen );
 
 		// The question that was on screen: served, unanswered. Its clock stopped at
 		// the last heartbeat, so it gets back what it had left then.
@@ -2915,20 +2904,57 @@ class Nera_SAW_Run {
 				(int) $run->id
 			)
 		);
+		$remaining = 0;
 		if ( $live ) {
 			// A slot stamped for after the answer reveal can have its clock start after
 			// the last heartbeat, so deadline - seen may exceed one timer; one timer is
 			// the most a question ever has.
 			$config    = json_decode( (string) $run->config_snapshot, true );
 			$remaining = min( self::timer_for( is_array( $config ) ? $config : array() ), max( 0, self::ts( $live->deadline_at ) - $seen ) );
-			self::update_slot( (int) $live->id, array( 'deadline_at' => gmdate( 'Y-m-d H:i:s', $now_ts + $remaining ) ) );
 		}
 
-		$fields = array( 'last_seen_at' => $now );
+		$expires = '';
 		if ( $run->expires_at ) {
-			$fields['expires_at'] = gmdate( 'Y-m-d H:i:s', self::ts( $run->expires_at ) + max( 0, $now_ts - $seen ) );
+			$expires = $wpdb->prepare( ', expires_at = %s', gmdate( 'Y-m-d H:i:s', self::ts( $run->expires_at ) + $held ) );
 		}
-		self::update_run( (int) $run->id, $fields );
+
+		// Two resumes of one held run can arrive together. Only the request whose
+		// UPDATE still finds the held heartbeat counts the resume and moves the
+		// clock; its row lock holds the other requests back until the slot deadline
+		// has moved too, so none of them can score the held question as timed out.
+		$wpdb->query( 'START TRANSACTION' );
+		$claimed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$runs} SET last_seen_at = %s, resume_count = resume_count + 1, resumed_seconds = resumed_seconds + %d{$expires} WHERE id = %d AND last_seen_at = %s", // phpcs:ignore WordPress.DB.PreparedSQL
+				$now,
+				(int) $remaining,
+				(int) $run->id,
+				(string) $run->last_seen_at
+			)
+		);
+		$moved = 1 === (int) $claimed;
+		if ( $moved && $live ) {
+			$moved = false !== $wpdb->update( $slots, array( 'deadline_at' => gmdate( 'Y-m-d H:i:s', $now_ts + $remaining ) ), array( 'id' => (int) $live->id ) );
+		}
+		$wpdb->query( $moved ? 'COMMIT' : 'ROLLBACK' );
+
+		if ( $moved && class_exists( 'Nera_SAW_Log' ) ) {
+			Nera_SAW_Log::add(
+				'run_resume',
+				array(
+					'run_id'         => (int) $run->id,
+					'competition_id' => (int) $run->competition_id,
+					'tier_key'       => (string) $run->tier_key,
+					'user_id'        => (int) $run->user_id,
+					'slot_no'        => $live ? (int) $live->slot_no : 0,
+					'message'        => sprintf( 'Interrupted run resumed after %d s held, %d s given back', $held, (int) $remaining ),
+					'context'        => array(
+						'held_seconds'     => $held,
+						'restored_seconds' => (int) $remaining,
+					),
+				)
+			);
+		}
 
 		$fresh = self::get_run( (int) $run->id );
 		return $fresh ? $fresh : $run;
