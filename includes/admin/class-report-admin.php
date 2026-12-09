@@ -687,8 +687,8 @@ class Nera_SAW_Report_Admin {
 	}
 
 	/**
-	 * A slot's chosen and correct answer text. Slots completed through submit-all
-	 * before it stored the texts hold only chosen_index, so the texts are read
+	 * A slot's chosen and correct answer text. Slots completed before the chosen
+	 * and correct texts were stored hold only chosen_index, so the texts are read
 	 * from the slot's question snapshot.
 	 *
 	 * @param object $s Slot row.
