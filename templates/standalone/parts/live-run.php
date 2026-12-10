@@ -5,8 +5,9 @@
  *
  * The server decides what is shown (Nera_SAW_Run::live_state()), once, for every screen:
  *
- *   live    a run is in progress. With Resume allowed: "Continue your run".
- *           Without it: a line saying a run is in progress, and no button.
+ *   live    a run is in progress: "Continue your run", under either resume policy.
+ *           "Close the run" closes a run only once its own clock runs out, so until
+ *           then the player carries on where they left off.
  *   closed  the last run was interrupted and closed for an administrator. A notice,
  *           and nothing else changes: the player's other runs can still be played.
  *
@@ -52,25 +53,20 @@ if ( 'none' === $saw_lr['state'] ) {
 
 $saw_lr_state = (string) $saw_lr['state'];
 $saw_lr_run   = (int) $saw_lr['run']->id;
-$saw_lr_allow = Nera_SAW_Mode::allows_resume();
 $saw_lr_tier  = (string) $saw_lr['run']->tier_key;
 
-// "Closed" and "live without Resume" have nothing to act on; "closed" still deserves a modal.
-$saw_lr_modal = ( 'closed' === $saw_lr_state ) || $saw_lr_allow;
+$saw_lr_act = 'closed' !== $saw_lr_state;
 
 if ( 'closed' === $saw_lr_state ) {
 	$saw_lr_title = __( 'Your last run was interrupted', 'nera-strikeawin' );
 	$saw_lr_body  = __( 'It has been closed. Contact support and we will restore it. Your other runs are unaffected.', 'nera-strikeawin' );
-} elseif ( ! $saw_lr_allow ) {
-	$saw_lr_title = __( 'Run in progress', 'nera-strikeawin' );
-	$saw_lr_body  = __( 'You have a run in progress. Finish it before you start another.', 'nera-strikeawin' );
 } else {
 	$saw_lr_title = __( 'Run in progress', 'nera-strikeawin' );
 	$saw_lr_body  = __( 'Pick up where you left off.', 'nera-strikeawin' );
 }
 
-$saw_lr_token = ( $saw_lr_allow && $saw_lr_on_play ) ? wp_create_nonce( Nera_SAW_Rest::start_token_action( $saw_lr_cid, $saw_lr_tier ) ) : '';
-$saw_lr_base  = ( $saw_lr_allow && ! $saw_lr_on_play ) ? nera_saw_get_play_url( $saw_lr_cid, $saw_lr_tier ) : '';
+$saw_lr_token = ( $saw_lr_act && $saw_lr_on_play ) ? wp_create_nonce( Nera_SAW_Rest::start_token_action( $saw_lr_cid, $saw_lr_tier ) ) : '';
+$saw_lr_base  = ( $saw_lr_act && ! $saw_lr_on_play ) ? nera_saw_get_play_url( $saw_lr_cid, $saw_lr_tier ) : '';
 
 /**
  * The two actions, as buttons that start the quiz in place or as links into the play page.
@@ -106,14 +102,13 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 		<p class="saw-live-run__title"><?php echo esc_html( $saw_lr_title ); ?></p>
 		<p class="saw-live-run__body"><?php echo esc_html( $saw_lr_body ); ?></p>
 	</div>
-	<?php if ( $saw_lr_allow && 'closed' !== $saw_lr_state ) : ?>
+	<?php if ( $saw_lr_act ) : ?>
 		<div class="saw-live-run__actions">
 			<?php $saw_lr_action( 'continue', 'saw-cta saw-cta--compact' ); ?>
 		</div>
 	<?php endif; ?>
 </section>
 
-<?php if ( $saw_lr_modal ) : ?>
 <div class="saw-live-modal<?php echo 'closed' === $saw_lr_state ? ' saw-live-modal--closed' : ''; ?>" data-saw-live-modal="<?php echo esc_attr( $saw_lr_state . '-' . $saw_lr_run ); ?>" role="dialog" aria-modal="true" aria-labelledby="saw-live-modal-title" aria-describedby="saw-live-modal-body">
 	<div class="saw-live-modal__backdrop" data-saw-live-close></div>
 	<div class="saw-live-confirm" data-saw-live-confirm hidden role="alertdialog" aria-modal="true" aria-labelledby="saw-live-confirm-title" aria-describedby="saw-live-confirm-body">
@@ -241,4 +236,3 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 	} );
 }() );
 </script>
-<?php endif; ?>
