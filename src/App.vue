@@ -414,10 +414,12 @@ function onPageHide() {
  * reply. Only the server decides what lapsed; a wrong device clock at worst
  * sends one /resume that changes nothing, or falls back to the late answer.
  * ------------------------------------------------------------------------- */
-const resumePolicy = ( window.NeraSAW && window.NeraSAW.resumePolicy ) || 'resume';
-
 // Seconds the server accepts past a deadline (Nera_SAW_Constants::LATENCY_GRACE_SECONDS).
-const LATENCY_GRACE = 1.5;
+const LATENCY_GRACE_FALLBACK = 1.5;
+const LATENCY_GRACE = ( () => {
+	const n = parseFloat( window.NeraSAW && window.NeraSAW.latencyGrace );
+	return Number.isFinite( n ) && n >= 0 ? n : LATENCY_GRACE_FALLBACK;
+} )();
 
 // The server's last reading of a slot's clock, against the wall clock: performance.now()
 // and the interval both stall with a frozen page, Date.now() does not.

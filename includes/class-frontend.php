@@ -258,7 +258,7 @@ class Nera_SAW_Frontend {
 			'showAnswerFeedback' => $feedback_on ? 1 : 0,
 			'timerWarnSeconds'   => Nera_SAW_Constants::timer_warn_seconds(),
 			'feedbackSeconds'    => Nera_SAW_Constants::feedback_seconds(),
-			'resumePolicy'       => Nera_SAW_Mode::allows_resume() ? 'resume' : 'close',
+			'latencyGrace'       => Nera_SAW_Constants::LATENCY_GRACE_SECONDS,
 			'playableLanguages'  => $languages,
 			'languageNames'      => $language_names,
 			// Pre-run stage header data — see the comment above where these are
