@@ -2207,6 +2207,30 @@ class Nera_SAW_Run {
 		 */
 		$closes = ! $force_resume && ! Nera_SAW_Mode::allows_resume();
 
+		$cutoff = self::ts( $now ) - Nera_SAW_Constants::LATENCY_GRACE_SECONDS;
+		$args   = array( gmdate( 'Y-m-d H:i:s', $cutoff ) );
+
+		/*
+		 * Under "let the player continue" only runs past their come-back limit are
+		 * selected, by the rule come_back_limit() applies: the first unanswered
+		 * slot's deadline plus the resume window must also have passed. A run with
+		 * no such deadline (no slot served, or none left unanswered) counts as past
+		 * through IFNULL rather than a placeholder date, because the window has no
+		 * upper bound and can put the cutoff before any placeholder. Selecting
+		 * every run past expires_at would let runs still waiting fill the batch on
+		 * every pass.
+		 */
+		$waiting = '';
+		if ( ! $closes && ! $force_resume ) {
+			$waiting = "AND IFNULL(
+				 ( SELECT s.deadline_at FROM {$slots} s
+				   WHERE s.run_id = {$runs}.id AND s.answered_at IS NULL
+				   AND s.slot_no = ( SELECT MIN( s2.slot_no ) FROM {$slots} s2 WHERE s2.run_id = s.run_id AND s2.answered_at IS NULL ) ) < %s,
+				 1
+				 ) = 1";
+			$args[] = gmdate( 'Y-m-d H:i:s', $cutoff - Nera_SAW_Mode::resume_window_seconds() );
+		}
+
 		$ids = $wpdb->get_col(
 			$wpdb->prepare(
 				"SELECT id FROM {$runs}
@@ -2214,8 +2238,10 @@ class Nera_SAW_Run {
 				 AND end_reason <> 'errored'
 				 AND expires_at IS NOT NULL
 				 AND expires_at < %s
+				 {$waiting}
+				 ORDER BY expires_at ASC
 				 LIMIT 200",
-				gmdate( 'Y-m-d H:i:s', self::ts( $now ) - Nera_SAW_Constants::LATENCY_GRACE_SECONDS )
+				$args
 			)
 		);
 
