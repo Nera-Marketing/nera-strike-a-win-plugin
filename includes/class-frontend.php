@@ -632,7 +632,7 @@ class Nera_SAW_Frontend {
 
 			if ( 'live' === $live ) {
 				$runs_text = __( 'Run in progress', 'nera-strikeawin' );
-				$cta_text  = Nera_SAW_Mode::allows_resume() ? __( 'Continue your run', 'nera-strikeawin' ) : __( 'Open', 'nera-strikeawin' );
+				$cta_text  = __( 'Continue your run', 'nera-strikeawin' );
 			} elseif ( 'closed' === $live ) {
 				$runs_text = __( 'Last run interrupted and closed', 'nera-strikeawin' );
 				$cta_text  = __( 'Open', 'nera-strikeawin' );
