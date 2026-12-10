@@ -26,12 +26,18 @@ class Nera_SAW_Run {
 	 * Start (or resume) a run for a Competition + Tier, consuming one run from the
 	 * player's balance (FIFO). Resumes an existing active run without consuming.
 	 *
+	 * With $resume (a "Continue your run" press) nothing is ever consumed: when no run
+	 * is in progress the player's latest run on this competition and tier is returned
+	 * if it has ended, so the page shows its result.
+	 *
 	 * @param int    $competition_id Competition product ID.
 	 * @param string $tier_key       Tier key.
 	 * @param int    $user_id        Acting user ID.
+	 * @param string $language       Requested language, or ''.
+	 * @param bool   $resume         Continue an existing run only.
 	 * @return array|WP_Error Run state payload, or WP_Error.
 	 */
-	public static function start( $competition_id, $tier_key, $user_id, $language = '' ) {
+	public static function start( $competition_id, $tier_key, $user_id, $language = '', $resume = false ) {
 		global $wpdb;
 
 		// Two Starts at once would both find no active run and both consume a run
@@ -43,7 +49,7 @@ class Nera_SAW_Run {
 			return new WP_Error( 'saw_start_busy', __( 'Your run is still starting. Please try again.', 'nera-strikeawin' ), array( 'status' => 409 ) );
 		}
 		try {
-			return self::start_locked( $competition_id, $tier_key, $user_id, $language );
+			return self::start_locked( $competition_id, $tier_key, $user_id, $language, (bool) $resume );
 		} finally {
 			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
 		}
@@ -69,9 +75,10 @@ class Nera_SAW_Run {
 	 * @param string $tier_key       Tier key.
 	 * @param int    $user_id        Acting user ID.
 	 * @param string $language       Requested language, or ''.
+	 * @param bool   $resume         Continue an existing run only.
 	 * @return array|WP_Error Run state payload, or WP_Error.
 	 */
-	private static function start_locked( $competition_id, $tier_key, $user_id, $language ) {
+	private static function start_locked( $competition_id, $tier_key, $user_id, $language, $resume = false ) {
 		$competition_id = (int) $competition_id;
 		$user_id        = (int) $user_id;
 		$tier_key       = (string) $tier_key;
@@ -90,6 +97,12 @@ class Nera_SAW_Run {
 		}
 		if ( null !== $resumed ) {
 			return $resumed;
+		}
+
+		// A Continue that arrives after its run ended (a reload or tab close abandoned
+		// it while the page still offered Continue) must not buy a new run.
+		if ( $resume ) {
+			return self::ended_run_state( $competition_id, $tier_key, $user_id );
 		}
 
 		// Consume one run from the balance (FIFO, attributed to the granting order).
@@ -264,6 +277,70 @@ class Nera_SAW_Run {
 				(int) $user_id,
 				(int) $competition_id
 			)
+		);
+	}
+
+	/**
+	 * The player's latest run on a competition and tier, whatever its status.
+	 *
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @param int    $user_id        User ID.
+	 * @return object|null Run row.
+	 */
+	private static function latest_run( $competition_id, $tier_key, $user_id ) {
+		global $wpdb;
+		$t = Nera_SAW_Database::table( 'runs' );
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$t} WHERE user_id = %d AND competition_id = %d AND tier_key = %s ORDER BY id DESC LIMIT 1",
+				(int) $user_id,
+				(int) $competition_id,
+				(string) $tier_key
+			)
+		);
+	}
+
+	/**
+	 * The player's latest run on a competition and tier when it has ended, so a late
+	 * "Continue your run" link can open its result.
+	 *
+	 * @param int    $user_id        User ID.
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @return object|null Finalized run row, or null.
+	 */
+	public static function ended_run( $user_id, $competition_id, $tier_key ) {
+		if ( (int) $user_id < 1 || '' === (string) $tier_key ) {
+			return null;
+		}
+		$run = self::latest_run( (int) $competition_id, (string) $tier_key, (int) $user_id );
+		return ( $run && 'finalized' === $run->status ) ? $run : null;
+	}
+
+	/**
+	 * What a Continue press gets when no run is in progress: the ended run's state
+	 * (the page shows its result), or an error. Never consumes a run.
+	 *
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @param int    $user_id        User ID.
+	 * @return array|WP_Error
+	 */
+	private static function ended_run_state( $competition_id, $tier_key, $user_id ) {
+		$run = self::latest_run( $competition_id, $tier_key, $user_id );
+		if ( ! $run ) {
+			return new WP_Error( 'saw_nothing_to_resume', __( 'There is no run to continue.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+		}
+		if ( 'finalized' === $run->status ) {
+			return self::state( $run );
+		}
+		// Still active but closed after an interruption (the "close" policy, or past the
+		// come-back limit): it waits for an administrator.
+		return new WP_Error(
+			'saw_interrupted',
+			__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+			array( 'status' => 409 )
 		);
 	}
 

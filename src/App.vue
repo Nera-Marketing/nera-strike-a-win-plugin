@@ -1596,7 +1596,7 @@ async function start() {
 	commitBroken = false;
 	completeRequest = null;
 	try {
-		const state = await api.startRun( props.competitionId, props.tier, props.startToken, chosenLanguage.value );
+		const state = await api.startRun( props.competitionId, props.tier, props.startToken, chosenLanguage.value, props.resume );
 		const receivedAt = performance.now();
 		applyState( state );
 		// The server holds a run in progress: what was scored and the question it is on
@@ -1626,6 +1626,13 @@ async function start() {
 			if ( typeof window !== 'undefined' ) {
 				window.setTimeout( function () { window.location.reload(); }, 1600 );
 			}
+			return;
+		}
+		// Continue found no run to pick up and charged nothing: show the briefing.
+		if ( e && e.code === 'saw_nothing_to_resume' && typeof window !== 'undefined' ) {
+			const u = new URL( window.location.href );
+			[ 'saw_autostart', 'saw_resume', 'saw_leave' ].forEach( ( k ) => u.searchParams.delete( k ) );
+			window.location.replace( u.toString() );
 			return;
 		}
 		fail( e );

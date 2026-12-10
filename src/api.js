@@ -53,8 +53,13 @@ async function request( path, method = 'GET', body, timeoutMs = REQUEST_TIMEOUT_
 }
 
 export const api = {
-	startRun( competitionId, tier, startToken, language ) {
-		return request( '/run/start', 'POST', { competition_id: competitionId, tier, start_token: startToken, language: language || '' } );
+	// resume: "Continue your run" - the server picks up a run and never starts one.
+	startRun( competitionId, tier, startToken, language, resume ) {
+		const body = { competition_id: competitionId, tier, start_token: startToken, language: language || '' };
+		if ( resume ) {
+			body.resume = 1;
+		}
+		return request( '/run/start', 'POST', body );
 	},
 	getSlot( runId, slotNo ) {
 		return request( `/run/${ runId }/slot/${ slotNo }` );

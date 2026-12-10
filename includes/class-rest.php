@@ -85,6 +85,8 @@ class Nera_SAW_Rest {
 					// language screen. Validated against the competition's actually
 					// playable languages inside Nera_SAW_Run::start(), not here.
 					'language'       => array( 'required' => false, 'sanitize_callback' => 'sanitize_key' ),
+					// "Continue your run": pick up an existing run, never start one.
+					'resume'         => array( 'required' => false, 'sanitize_callback' => 'absint' ),
 				),
 				'callback'            => array( __CLASS__, 'start' ),
 			)
@@ -207,8 +209,20 @@ class Nera_SAW_Rest {
 			);
 		}
 
-		$result = Nera_SAW_Run::start( $competition_id, $tier, get_current_user_id(), $language );
-		if ( ! is_wp_error( $result ) ) {
+		$resume = ! empty( $req->get_param( 'resume' ) );
+		$result = Nera_SAW_Run::start( $competition_id, $tier, get_current_user_id(), $language, $resume );
+		if ( $resume && ! is_wp_error( $result ) && 'finalized' === ( $result['status'] ?? '' ) ) {
+			Nera_SAW_Log::add(
+				'run_resume_ended',
+				array(
+					'run_id'         => (int) ( $result['run_id'] ?? 0 ),
+					'competition_id' => $competition_id,
+					'tier_key'       => $tier,
+					'user_id'        => get_current_user_id(),
+					'message'        => 'Continue on a run that had already ended: its result was shown',
+				)
+			);
+		} elseif ( ! is_wp_error( $result ) ) {
 			Nera_SAW_Log::add(
 				'run_start',
 				array(
