@@ -425,7 +425,7 @@ class Nera_SAW_Run {
 
 	/**
 	 * Start a slot's clock if it has none yet: served_at, deadline_at, the run's
-	 * wall clock and the player's seen list, as serve_slot() does on first sight.
+	 * wall clock and the player's seen list. Only the first caller stamps it.
 	 *
 	 * @param object $run       Run row.
 	 * @param object $slot      Slot row; served_at and deadline_at are set on it.
@@ -584,30 +584,11 @@ class Nera_SAW_Run {
 			return new WP_Error( 'saw_bad_question', __( 'Question missing.', 'nera-strikeawin' ) );
 		}
 
-		if ( ! $slot->served_at ) {
-			$served = current_time( 'mysql' );
-
-			// The question's clock starts here, on first sight, and never again:
-			// fetching an already-served slot does NOT restart it, which is the whole
-			// point of the server owning the clock (ADR 0030).
-			$deadline_at = gmdate( 'Y-m-d H:i:s', self::ts( $served ) + $timer );
-
-			self::update_slot(
-				$slot->id,
-				array(
-					'served_at'   => $served,
-					'deadline_at' => $deadline_at,
-				)
-			);
-			$slot->served_at   = $served;
-			$slot->deadline_at = $deadline_at;
-
-			self::roll_expiry( $run, $slot, $config );
-
-			// Seen is stamped HERE, on first sight, not when the slot was drawn.
-			// A drawn-but-never-served question stays available to this player.
-			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, array( (int) $slot->question_id ) );
-		}
+		// The question's clock starts on first sight and never again (ADR 0030). The
+		// first writer wins: the answer before it may already have stamped this slot
+		// with the reveal hold, and a request that read the row before that must
+		// keep the stored deadline rather than restart it.
+		self::stamp_slot( $run, $slot, is_array( $config ) ? $config : array(), self::ts( current_time( 'mysql' ) ) );
 
 		$remaining = max( 0, ( self::ts( $slot->deadline_at ) - self::ts( current_time( 'mysql' ) ) ) );
 
