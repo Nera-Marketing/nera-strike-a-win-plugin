@@ -660,7 +660,7 @@ class Nera_SAW_Ticket_Award {
 			if ( (int) $start <= $end ) {
 				$picked = array();
 
-				// Type "1" keeps today's in-order pick: the lowest free numbers, in order.
+				// Type "1" picks the lowest free numbers in order, although Lottery labels "1" Random (ADR 0043).
 				if ( '1' === $number_type ) {
 					for ( $i = $start; $i <= $end && count( $picked ) < $count; $i++ ) {
 						$n = (string) $product->format_automatic_ticket_number( $i );
