@@ -475,6 +475,14 @@ function isStaleAnswer( e ) {
 }
 function repaintAfterStale( e ) {
 	stopChecking();
+	// With feedback off the last tap already took the page to the end screen, which ended
+	// the quiz session; the run is still live on the server, so the session comes back.
+	if ( ! quizSessionActive && ! abandonSent && 'active' === e.data.run_status && e.data.next_slot ) {
+		quizSessionActive = true;
+		setupNavigationGuards();
+		armNavigationGuard();
+		breadcrumb.save( props.competitionId, runId.value );
+	}
 	paintRunState( { ...e.data, status: e.data.run_status }, e.receivedAt || performance.now() );
 }
 
@@ -1961,8 +1969,14 @@ async function fetchRunComplete() {
 	stopCountUp();
 	try {
 		// The last answer has to be scored before the run can complete.
+		const gen = answerGen;
 		await answerChain;
 		if ( commitBroken ) {
+			return;
+		}
+		// An answer was refused as stale: the run is not finished and the refusal
+		// repaints the question the server is on. A player who left still gets results.
+		if ( gen !== answerGen && ! abandonSent ) {
 			return;
 		}
 		const pending = completeRequest;
