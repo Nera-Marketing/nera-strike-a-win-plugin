@@ -374,7 +374,7 @@ class Nera_SAW_Rest {
 	 */
 	public static function client_log( WP_REST_Request $req ) {
 		$event = sanitize_key( (string) $req->get_param( 'event' ) );
-		if ( ! in_array( $event, array( 'client_error', 'client_stall' ), true ) ) {
+		if ( ! in_array( $event, array( 'client_error', 'client_stall', 'client_network' ), true ) ) {
 			$event = 'client_error';
 		}
 
@@ -401,14 +401,17 @@ class Nera_SAW_Rest {
 				'context'        => array(
 					'phase'  => sanitize_text_field( (string) $req->get_param( 'phase' ) ),
 					'path'   => sanitize_text_field( (string) $req->get_param( 'path' ) ),
-					'status' => (int) $req->get_param( 'status' ),
+					'status'  => (int) $req->get_param( 'status' ),
+					'stalled' => (int) $req->get_param( 'stalled' ),
 				),
 			)
 		);
 
 		// A client error/stall means the run may be stuck mid-quiz: flag it so an
 		// admin can restore it (ADR 0013). No-op unless still active + owned.
-		if ( $run_id > 0 ) {
+		// A request that got no reply is not flagged: the player's Try again resends
+		// it, and an errored run would refuse that retry.
+		if ( $run_id > 0 && 'client_network' !== $event ) {
 			Nera_SAW_Run::mark_errored( $run_id, get_current_user_id() );
 		}
 

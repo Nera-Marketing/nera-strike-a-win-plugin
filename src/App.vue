@@ -944,6 +944,10 @@ function fail( e ) {
 	clearTicker();
 	const prevPhase = phase.value;
 	const stalled = !! ( e && ( e.stalled || e.code === 'saw_stall' ) );
+	// No reply at all (offline, dropped connection, 20 s stall): the request may never
+	// have reached the server, so Try again resends it. Logged without the errored mark,
+	// which would refuse that retry with saw_interrupted.
+	const network = !! ( e && [ 'saw_network', 'saw_stall' ].includes( e.code ) );
 
 	// Report to the server Quiz Log (best-effort) so a client-side lock — the
 	// frozen screen with a stopped countdown — leaves a trace to troubleshoot.
@@ -952,7 +956,8 @@ function fail( e ) {
 	// which would refuse the retry.
 	if ( ! e || ! [ 'saw_answer_failed', 'saw_resume_failed', 'saw_start_busy' ].includes( e.code ) ) {
 		api.logClient( {
-			event: stalled ? 'client_stall' : 'client_error',
+			event: network ? 'client_network' : ( stalled ? 'client_stall' : 'client_error' ),
+			stalled: stalled ? 1 : 0,
 			run_id: runId.value || 0,
 			slot: slot.slot_no || 0,
 			phase: prevPhase,

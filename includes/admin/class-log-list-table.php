@@ -238,6 +238,7 @@ class Nera_SAW_Log_List_Table extends WP_List_Table {
 			'error'        => 'saw-pill--red',      // problem
 			'client_error' => 'saw-pill--red',
 			'client_stall' => 'saw-pill--red',
+			'client_network' => 'saw-pill--red',
 		);
 		$class = isset( $class_map[ $item->event ] ) ? $class_map[ $item->event ] : 'saw-pill--active';
 		// Any error-level row without a mapped event still reads red.

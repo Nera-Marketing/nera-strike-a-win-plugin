@@ -31,6 +31,7 @@ class Nera_SAW_Log {
 		'error',
 		'client_error',
 		'client_stall',
+		'client_network',
 		'referral',
 	);
 
