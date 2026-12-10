@@ -306,7 +306,7 @@ class Nera_SAW_Settings_Admin {
 		$window_html .= '<span class="saw-muted">' . esc_html(
 			sprintf(
 				/* translators: %d: minutes used when the field is blank */
-				__( 'How long a player has to press Continue your run, counted from when they were last seen. After that the run is closed for an administrator to restore. No upper limit. Leave blank for %d minutes.', 'nera-strikeawin' ),
+				__( 'How long a player who drops out has to come back, counted from the question that ran out. After that the run is closed for an administrator to restore. No upper limit. Leave blank for %d minutes.', 'nera-strikeawin' ),
 				Nera_SAW_Constants::RESUME_WINDOW_BLANK_MINUTES
 			)
 		) . '</span>';

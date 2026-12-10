@@ -288,6 +288,13 @@ Nera_SAW_Router::part(
 		// two (arriving from the competition page's Continue card).
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$saw_auto_mode = ! empty( $_GET['saw_leave'] ) ? 'leave' : ( ! empty( $_GET['saw_resume'] ) ? 'resume' : 'tier' );
+		// A Continue link that arrives after its run ended draws no Continue button: a
+		// token for that tier lets the app open the ended run's result (a resume Start
+		// never consumes a run).
+		$saw_auto_ended = 'resume' === $saw_auto_mode && '' !== $saw_auto_tier
+			&& Nera_SAW_Run::ended_run( get_current_user_id(), $saw_competition_id, $saw_auto_tier )
+			? wp_create_nonce( Nera_SAW_Rest::start_token_action( $saw_competition_id, $saw_auto_tier ) )
+			: '';
 		?>
 		<?php if ( '' !== $saw_auto_tier ) : ?>
 			<style>.saw-hub--competition{visibility:hidden}.saw-live-run,.saw-live-modal{display:none}</style>
@@ -295,6 +302,7 @@ Nera_SAW_Router::part(
 			( function () {
 				var tier = <?php echo wp_json_encode( $saw_auto_tier ); ?>;
 				var mode = <?php echo wp_json_encode( $saw_auto_mode ); ?>;
+				var ended = <?php echo wp_json_encode( $saw_auto_ended ); ?>;
 				var wanted = function ( b ) {
 					var isResume = b.hasAttribute( 'data-saw-resume' );
 					var isLeave = b.hasAttribute( 'data-saw-leave' );
@@ -307,6 +315,17 @@ Nera_SAW_Router::part(
 					var hit = null;
 					for ( var i = 0; i < btns.length; i++ ) {
 						if ( wanted( btns[ i ] ) && btns[ i ].getAttribute( 'data-tier' ) === tier ) { hit = btns[ i ]; break; }
+					}
+					if ( ! hit && ended && 'resume' === mode ) {
+						hit = document.createElement( 'button' );
+						hit.type = 'button';
+						hit.hidden = true;
+						hit.className = 'saw-start-run';
+						hit.setAttribute( 'data-competition', <?php echo wp_json_encode( (string) $saw_competition_id ); ?> );
+						hit.setAttribute( 'data-tier', tier );
+						hit.setAttribute( 'data-nonce', ended );
+						hit.setAttribute( 'data-saw-resume', '' );
+						document.body.appendChild( hit );
 					}
 					if ( ! hit ) {
 						// Nothing to launch: show the overview (and any popup) rather than

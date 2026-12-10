@@ -48,26 +48,12 @@ class Nera_SAW_Constants {
 	const LATENCY_GRACE_SECONDS = 1.5;
 
 	/* ---------------------------------------------------------------------
-	 * Interrupted runs (ADR 0030, amended by ADR 0039).
-	 *
-	 * The quiz itself still runs in the browser and sends its answers once, at
-	 * the end. Alongside it, the client sends one small ping every
-	 * HEARTBEAT_SECONDS_DEFAULT seconds while a run is on screen, and one more
-	 * when a backgrounded tab regains focus. The ping carries nothing and only
-	 * refreshes `last_seen_at`: it is how the server tells a player who is still
-	 * here from one who has gone. A run whose last check-in is older than the
-	 * stale threshold is interrupted: under "let the player continue" it is held
-	 * and offered Resume for the configured window; otherwise it is closed.
-	 *
-	 * The interval is filterable (`nera_saw_heartbeat_seconds`, 0 switches the
-	 * ping off) so its cost can be measured; the stale threshold follows it.
+	 * Interrupted runs (ADR 0042). The question deadline is the only clock; the
+	 * resume window is how long a player has to come back, counted from the
+	 * question that ran out.
 	 * ------------------------------------------------------------------- */
-	const HEARTBEAT_SECONDS_DEFAULT = 10;
 
-	/** Fixed stale threshold when the ping runs at its default rate (3.5 beats). */
-	const HEARTBEAT_STALE_SECONDS = 35;
-
-	/** Minutes a run is held when the admin field is saved blank. */
+	/** Come-back window minutes when the admin field is saved blank. */
 	const RESUME_WINDOW_BLANK_MINUTES = 5;
 
 	/** Minutes offered in the field before the admin has saved anything. */
@@ -190,7 +176,7 @@ class Nera_SAW_Constants {
 			'quiz_method'        => Nera_SAW_Mode::QUIZ_RANDOM,
 			'language_scope'     => Nera_SAW_Mode::SCOPE_QUESTIONS,
 			'resume_policy'      => Nera_SAW_Mode::RESUME_ALLOW,
-			// Minutes an interrupted run is held for Resume. '' (saved blank) means
+			// Minutes a player has to come back to a run. '' (saved blank) means
 			// RESUME_WINDOW_BLANK_MINUTES — see Nera_SAW_Mode::resume_window_seconds().
 			'resume_window_minutes' => self::RESUME_WINDOW_DEFAULT_MINUTES,
 			'timer_min'          => self::TIMER_MIN_SECONDS,
@@ -726,25 +712,5 @@ class Nera_SAW_Constants {
 	public static function quiz_feedback_enabled() {
 		$flags = self::feature_flags();
 		return (bool) apply_filters( 'nera_saw_quiz_feedback_enabled', ! empty( $flags['quiz_feedback'] ) );
-	}
-
-	/**
-	 * Seconds between client pings while a run is on screen (0 = no ping).
-	 *
-	 * @return int
-	 */
-	public static function heartbeat_seconds() {
-		return max( 0, (int) apply_filters( 'nera_saw_heartbeat_seconds', self::HEARTBEAT_SECONDS_DEFAULT ) );
-	}
-
-	/**
-	 * How old `last_seen_at` may be before a run counts as interrupted: three and a
-	 * half beats, never under the fixed floor.
-	 *
-	 * @return int
-	 */
-	public static function heartbeat_stale_seconds() {
-		$beat = self::heartbeat_seconds();
-		return $beat > 0 ? max( self::HEARTBEAT_STALE_SECONDS, (int) ceil( $beat * 3.5 ) ) : self::HEARTBEAT_STALE_SECONDS;
 	}
 }

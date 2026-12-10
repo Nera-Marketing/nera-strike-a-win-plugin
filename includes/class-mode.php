@@ -102,8 +102,8 @@ class Nera_SAW_Mode {
 	 */
 	public static function resume_policies() {
 		return array(
-			self::RESUME_ALLOW => __( 'Let the player continue — the run is held, and they are offered Resume on the question they were on. If they do not resume in time, the run is closed for an administrator', 'nera-strikeawin' ),
-			self::RESUME_CLOSE => __( 'Close the run — an administrator reviews it and can refund the run', 'nera-strikeawin' ),
+			self::RESUME_ALLOW => __( 'Let the player continue — they can come back to the run and carry on. If they do not come back in time, the run is closed for an administrator', 'nera-strikeawin' ),
+			self::RESUME_CLOSE => __( 'Close the run — a player who drops out can carry on only while the run\'s own time lasts; after that the run is closed and an administrator reviews it and can refund the run', 'nera-strikeawin' ),
 		);
 	}
 
@@ -241,10 +241,11 @@ class Nera_SAW_Mode {
 	}
 
 	/**
-	 * How long an interrupted run is held for Resume, in seconds.
+	 * How long a player has to come back to a run, counted from the question that
+	 * ran out, in seconds.
 	 *
 	 * The admin field is in minutes with no upper limit. Saved blank it means the
-	 * short built-in window rather than "no window" — a run cannot be held open
+	 * short built-in window rather than "no window" — a run cannot be left open
 	 * forever. Anything that is not a positive whole number reads as blank.
 	 *
 	 * @return int
