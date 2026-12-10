@@ -117,8 +117,9 @@ class Nera_SAW_Runs_List_Table extends WP_List_Table {
 		if ( self::flagged_only() ) {
 			$rule     = Nera_SAW_Question_Bank::repeat_flag_rule();
 			$where[]  = "( ( order_id = 0 AND user_id IN ( SELECT g.user_id FROM " . Nera_SAW_Database::table( 'run_grants' ) . " g WHERE g.source = %s AND g.competition_id = %d AND g.review <> '' ) )"
-				. ' OR id IN ( SELECT s.run_id FROM ' . Nera_SAW_Database::table( 'run_slots' ) . ' s WHERE s.was_seen = 1 GROUP BY s.run_id HAVING SUM(s.is_correct = 1) >= %d AND SUM(s.is_correct = 1) / COUNT(*) >= %f ) )';
+				. ' OR id IN ( SELECT s.run_id FROM ' . Nera_SAW_Database::table( 'run_slots' ) . ' s WHERE s.was_seen = 1 AND s.run_id IN ( SELECT id FROM ' . $runs . ' WHERE competition_id = %d ) GROUP BY s.run_id HAVING SUM(s.is_correct = 1) >= %d AND SUM(s.is_correct = 1) / COUNT(*) >= %f ) )';
 			$params[] = Nera_SAW_Run_Grants::SOURCE_FREE;
+			$params[] = $this->competition_id;
 			$params[] = $this->competition_id;
 			$params[] = $rule['min_correct'];
 			$params[] = $rule['min_ratio'];
