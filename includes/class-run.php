@@ -589,6 +589,11 @@ class Nera_SAW_Run {
 		// with the reveal hold, and a request that read the row before that must
 		// keep the stored deadline rather than restart it.
 		self::stamp_slot( $run, $slot, is_array( $config ) ? $config : array(), self::ts( current_time( 'mysql' ) ) );
+		// No deadline after the stamp means the write itself failed: the question
+		// has no clock, so serving it would show it as already timed out.
+		if ( empty( $slot->deadline_at ) ) {
+			return self::answer_failed_error();
+		}
 
 		$remaining = max( 0, ( self::ts( $slot->deadline_at ) - self::ts( current_time( 'mysql' ) ) ) );
 
