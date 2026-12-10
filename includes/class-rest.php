@@ -109,6 +109,7 @@ class Nera_SAW_Rest {
 				'args'                => array(
 					'slot'   => array( 'required' => true, 'sanitize_callback' => 'absint' ),
 					'option' => array( 'required' => false, 'sanitize_callback' => 'sanitize_text_field' ),
+					'qkey'   => array( 'required' => false, 'sanitize_callback' => 'sanitize_key' ),
 				),
 				'callback'            => array( __CLASS__, 'answer' ),
 			)
@@ -260,7 +261,8 @@ class Nera_SAW_Rest {
 			(int) $req['id'],
 			get_current_user_id(),
 			(int) $req['slot'],
-			(string) $req->get_param( 'option' )
+			(string) $req->get_param( 'option' ),
+			(string) $req->get_param( 'qkey' )
 		);
 		if ( ! is_wp_error( $result ) ) {
 			$r       = isset( $result['result'] ) ? (array) $result['result'] : array();

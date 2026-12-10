@@ -59,8 +59,9 @@ export const api = {
 	getSlot( runId, slotNo ) {
 		return request( `/run/${ runId }/slot/${ slotNo }` );
 	},
-	answer( runId, slotNo, option ) {
-		return request( `/run/${ runId }/answer`, 'POST', { slot: slotNo, option } );
+	// qkey names the question the page showed; the server refuses the answer if the slot holds another.
+	answer( runId, slotNo, option, qkey ) {
+		return request( `/run/${ runId }/answer`, 'POST', { slot: slotNo, option, qkey: qkey || '' } );
 	},
 	// Minting can be heavy (creates every earned LFW ticket + confirm + email),
 	// so allow a longer window than the interactive quiz steps before treating it

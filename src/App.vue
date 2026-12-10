@@ -186,6 +186,9 @@ let answerChain = Promise.resolve();
 // A commit failed while the quiz had already moved on (answer feedback off): the
 // queued answers are dropped and Try again picks the run up from the server.
 let commitBroken = false;
+// Bumped when the server refuses an answer for a swapped question: answers queued
+// behind it were tapped on the page the server just corrected, so they are dropped.
+let answerGen = 0;
 // /complete, sent as soon as the last answer is scored, so minting runs during the last reveal.
 let completeRequest = null;
 
@@ -451,13 +454,28 @@ async function resumeThen() {
 		return fail( e );
 	}
 	resumeInFlight = false;
-	const receivedAt = performance.now();
-	applyState( reply );
-	applyAnswered( reply.answered );
-	if ( 'finalized' === reply.status || ! reply.next_slot ) {
+	paintRunState( reply, performance.now() );
+}
+
+// Paints the run as the server reports it (a /resume reply, or a refused stale answer):
+// what was scored, then the live question on the clock the reply gives it.
+function paintRunState( state, receivedAt ) {
+	applyState( state );
+	applyAnswered( state.answered );
+	if ( 'finalized' === state.status || ! state.next_slot ) {
 		return toEnd();
 	}
-	loadSlot( reply.next_slot, { seconds_left: reply.seconds_left, at: receivedAt } );
+	loadSlot( state.next_slot, { seconds_left: state.seconds_left, at: receivedAt } );
+}
+
+// The server refused an answer because the question was swapped on its way: no error,
+// the page drops what it queued and shows the slot the server is on.
+function isStaleAnswer( e ) {
+	return !! e && 'saw_stale_question' === e.code && !! e.data;
+}
+function repaintAfterStale( e ) {
+	stopChecking();
+	paintRunState( { ...e.data, status: e.data.run_status }, e.receivedAt || performance.now() );
 }
 
 function syncAfterReturn() {
@@ -1786,14 +1804,22 @@ function answeredReply( slotNo, data ) {
 // Queue one answer behind the ones already sent; resolves with the server's reply.
 function commitAnswer( slotNo, option ) {
 	const run = runId.value;
+	const gen = answerGen;
+	// The key of the question on screen when it was tapped.
+	const qkey = ( slotContentCache.get( slotNo ) || {} ).qkey || '';
 	const send = async () => {
-		if ( commitBroken ) {
+		if ( commitBroken || gen !== answerGen ) {
 			return null;
 		}
 		let reply;
 		try {
-			reply = await api.answer( run, slotNo, option );
+			reply = await api.answer( run, slotNo, option, qkey );
 		} catch ( e ) {
+			if ( isStaleAnswer( e ) ) {
+				answerGen++;
+				e.receivedAt = performance.now();
+				throw e;
+			}
 			if ( ! e || 'saw_answered' !== e.code ) {
 				throw e;
 			}
@@ -1861,6 +1887,9 @@ async function submit( option ) {
 			if ( commitBroken ) {
 				return;
 			}
+			if ( isStaleAnswer( e ) ) {
+				return repaintAfterStale( e );
+			}
 			commitBroken = true;
 			retryAction = start;
 			fail( e );
@@ -1883,7 +1912,14 @@ async function submit( option ) {
 		reply = await commit;
 	} catch ( e ) {
 		stopChecking();
+		if ( isStaleAnswer( e ) ) {
+			return repaintAfterStale( e );
+		}
 		return fail( e );
+	}
+	if ( ! reply ) {
+		stopChecking();
+		return;
 	}
 	const spinsBefore = spinsSoFar.value || 0;
 	noteReply( reply );

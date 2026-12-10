@@ -723,7 +723,7 @@ class Nera_SAW_Run {
 	 *
 	 * @param object     $slot     Run slot row.
 	 * @param array|null $snapshot Its snapshot, when the caller already has it.
-	 * @return array{slot_no:int, question:string, answers:array}|null Null when the question is gone.
+	 * @return array{slot_no:int, question:string, answers:array, qkey:string}|null Null when the question is gone.
 	 */
 	private static function slot_content( $slot, $snapshot = null ) {
 		$snapshot = $snapshot ? $snapshot : self::ensure_slot_snapshot( $slot );
@@ -746,7 +746,22 @@ class Nera_SAW_Run {
 			'slot_no'  => (int) $slot->slot_no,
 			'question' => (string) $snapshot['question_text'],
 			'answers'  => $answers,
+			'qkey'     => self::question_key( (int) $slot->run_id, (int) $slot->slot_no, (int) $slot->question_id ),
 		);
+	}
+
+	/**
+	 * The key a page sends back with its answer, naming the question it showed. It
+	 * changes whenever a slot's question is swapped, and is a keyed hash rather than
+	 * the bank id so it gives nothing to look answers up by. Recomputed, never stored.
+	 *
+	 * @param int $run_id      Run ID.
+	 * @param int $slot_no     Slot number.
+	 * @param int $question_id The slot's question.
+	 * @return string 16 hex characters.
+	 */
+	public static function question_key( $run_id, $slot_no, $question_id ) {
+		return substr( wp_hash( 'saw_q|' . (int) $run_id . '|' . (int) $slot_no . '|' . (int) $question_id ), 0, 16 );
 	}
 
 	/**
@@ -925,9 +940,10 @@ class Nera_SAW_Run {
 	 * @param int    $user_id Acting user.
 	 * @param int    $slot_no Slot number.
 	 * @param string $chosen  Chosen option a-d (or '' for none).
+	 * @param string $qkey    The question_key() of the question the page showed; '' to score whatever the slot holds.
 	 * @return array|WP_Error
 	 */
-	public static function submit_answer( $run_id, $user_id, $slot_no, $chosen ) {
+	public static function submit_answer( $run_id, $user_id, $slot_no, $chosen, $qkey = '' ) {
 		$run = self::owned_run( $run_id, $user_id );
 		if ( is_wp_error( $run ) ) {
 			return $run;
@@ -947,6 +963,13 @@ class Nera_SAW_Run {
 		$slot = self::get_slot( $run_id, $slot_no );
 		if ( ! $slot || ! $slot->served_at ) {
 			return new WP_Error( 'saw_not_served', __( 'Slot was not served.', 'nera-strikeawin' ) );
+		}
+		// A swap (a return to a lapsed question) can replace the question while an
+		// answer for the old one is on its way: scoring it against the new one would
+		// spend the new question on an answer the player never gave to it.
+		$qkey = (string) $qkey;
+		if ( '' !== $qkey && ! hash_equals( self::question_key( (int) $run_id, (int) $slot_no, (int) $slot->question_id ), $qkey ) ) {
+			return self::stale_question_error( $run );
 		}
 		if ( $slot->answered_at ) {
 			return self::answered_error( $run, $slot_no );
@@ -1011,8 +1034,9 @@ class Nera_SAW_Run {
 			}
 		}
 
-		// Scored only if still unanswered: of parallel answers for one slot, one
-		// write lands and the others are told the slot is taken.
+		// Scored only if still unanswered and still on the question and clock read
+		// above: of parallel answers for one slot, one write lands and the others are
+		// told the slot is taken, and an answer read before a swap or re-arm writes nothing.
 		$scored = $lapse ? 1 : self::update_slot(
 			$slot->id,
 			array(
@@ -1024,7 +1048,11 @@ class Nera_SAW_Run {
 				'outcome'       => $outcome,
 				'spins_awarded' => $awarded,
 			),
-			array( 'answered_at' => null )
+			array(
+				'answered_at' => null,
+				'question_id' => (int) $slot->question_id,
+				'deadline_at' => $slot->deadline_at,
+			)
 		);
 		if ( false === $scored ) {
 			global $wpdb;
@@ -1103,10 +1131,14 @@ class Nera_SAW_Run {
 	private static function answered_error( $run, $slot_no ) {
 		$run_id = (int) $run->id;
 		$slot   = self::get_slot( $run_id, $slot_no );
-		// The write matched no row yet the slot reads unanswered: nothing was scored,
-		// so the verdict and the correct option stay on the server.
-		if ( ! $slot || ! $slot->answered_at ) {
+		if ( ! $slot ) {
 			return self::answer_failed_error();
+		}
+		// The write matched no row yet the slot reads unanswered: a return to the
+		// lapsed question swapped or re-armed it after the answer was read. Nothing
+		// was scored, so the verdict stays on the server and the page gets the slot as it is now.
+		if ( ! $slot->answered_at ) {
+			return self::stale_question_error( $run );
 		}
 		$next = self::next_unanswered_slot( $run_id );
 		if ( $next ) {
@@ -1145,6 +1177,32 @@ class Nera_SAW_Run {
 				'spins_final'   => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
 				'ahead'         => self::ahead_content( $run_id, $next ),
 			)
+		);
+	}
+
+	/**
+	 * The reply to an answer for a question the slot no longer holds: 409
+	 * saw_stale_question, nothing written, carrying the run as /resume reports it
+	 * (the live question's content and seconds left, what was scored) so the page
+	 * repaints from it. The run's own status is under run_status: status is the HTTP code.
+	 *
+	 * @param object $run Run row.
+	 * @return WP_Error
+	 */
+	private static function stale_question_error( $run ) {
+		$run    = self::get_run( (int) $run->id );
+		$config = json_decode( (string) $run->config_snapshot, true );
+		$config = is_array( $config ) ? $config : array();
+		$state  = self::state( $run ) + self::live_clock( $run, $config );
+
+		$state['timer_seconds'] = self::timer_for( $config );
+		$state['slots']         = self::bulk_slots_payload( $run );
+		$state['run_status']    = $state['status'];
+		$state['status']        = 409;
+		return new WP_Error(
+			'saw_stale_question',
+			__( 'This question was replaced. Here is the current one.', 'nera-strikeawin' ),
+			$state
 		);
 	}
 
@@ -2856,7 +2914,8 @@ class Nera_SAW_Run {
 	 * The player is back on a live question whose deadline has passed, with no
 	 * answer recorded.
 	 *
-	 * The first return in a run (resume_count 0) is a recovery: nothing is scored,
+	 * The first return in a run (resume_count 0) is a recovery, when the bank has an
+	 * unseen question left for the lapsed slot: nothing is scored,
 	 * the lapsed question and the one sent ahead are swapped for unseen questions of
 	 * the same level and reward, and the lapsed slot starts again on a full timer. A
 	 * later return scores the lapsed question as a timeout, swaps the question sent
@@ -2912,6 +2971,11 @@ class Nera_SAW_Run {
 		$live_pick = $recover ? Nera_SAW_Question_Bank::draw_replacement( (string) $lapsed->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
 		if ( $live_pick ) {
 			$exclude[] = (int) $live_pick['question_id'];
+		} else {
+			// No unseen question left to recover with: re-arming the lapsed one would
+			// give its text, already read while away, a full timer. It is scored as a
+			// later lapse is, and the recovery is used up.
+			$recover = false;
 		}
 		$pick = $ahead ? Nera_SAW_Question_Bank::draw_replacement( (string) $ahead->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
 
@@ -2930,19 +2994,17 @@ class Nera_SAW_Run {
 		}
 		if ( $ok ) {
 			if ( $recover ) {
-				// Cleared even when the bank has nothing left, so the slot is armed afresh below.
-				$live = array(
-					'served_at'   => null,
-					'deadline_at' => null,
-				);
-				if ( $live_pick ) {
-					$live += array(
+				$claimed = self::update_slot(
+					(int) $lapsed->id,
+					array(
+						'served_at'         => null,
+						'deadline_at'       => null,
 						'question_id'       => (int) $live_pick['question_id'],
 						'question_snapshot' => null,
 						'was_seen'          => (int) $live_pick['was_seen'],
-					);
-				}
-				$claimed = self::update_slot( (int) $lapsed->id, $live, $guard );
+					),
+					$guard
+				);
 			} else {
 				$claimed = self::update_slot(
 					(int) $lapsed->id,
@@ -3016,15 +3078,11 @@ class Nera_SAW_Run {
 		$swaps  = array();
 		$failed = array();
 		if ( $recover ) {
-			if ( $live_pick ) {
-				$swaps[] = array(
-					'slot_no' => (int) $lapsed->slot_no,
-					'old'     => (int) $lapsed->question_id,
-					'new'     => (int) $live_pick['question_id'],
-				);
-			} else {
-				$failed[] = (int) $lapsed->slot_no;
-			}
+			$swaps[] = array(
+				'slot_no' => (int) $lapsed->slot_no,
+				'old'     => (int) $lapsed->question_id,
+				'new'     => (int) $live_pick['question_id'],
+			);
 		}
 		if ( $ahead ) {
 			if ( $pick ) {
