@@ -93,6 +93,7 @@ class Nera_SAW_Log_Admin {
 			'client_error' => __( 'Client error', 'nera-strikeawin' ),
 			'client_stall' => __( 'Client stall', 'nera-strikeawin' ),
 			'client_network' => __( 'Client connection lost', 'nera-strikeawin' ),
+			'run_resume_ended' => __( 'Continue on an ended run', 'nera-strikeawin' ),
 		);
 	}
 }
