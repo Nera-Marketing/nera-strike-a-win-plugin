@@ -103,7 +103,7 @@ class Nera_SAW_Mode {
 	public static function resume_policies() {
 		return array(
 			self::RESUME_ALLOW => __( 'Let the player continue — they can come back to the run and carry on. If they do not come back in time, the run is closed for an administrator', 'nera-strikeawin' ),
-			self::RESUME_CLOSE => __( 'Close the run — an administrator reviews it and can refund the run', 'nera-strikeawin' ),
+			self::RESUME_CLOSE => __( 'Close the run — a player who drops out can carry on only while the run\'s own time lasts; after that the run is closed and an administrator reviews it and can refund the run', 'nera-strikeawin' ),
 		);
 	}
 
