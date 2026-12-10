@@ -281,11 +281,14 @@ class Nera_SAW_Run {
 			return null;
 		}
 
-		// Gone past the come-back limit: it goes to an administrator, and this Start
-		// begins a fresh run from the balance instead.
+		// Gone past the come-back limit: it goes to an administrator. Under "let the
+		// player continue" this Start begins a fresh run from the balance instead;
+		// under "close the run" the player is told the run was closed (below).
 		if ( self::past_come_back_limit( $active ) ) {
-			self::mark_interruption_expired( $active );
-			return null;
+			$active = self::close_past_limit( $active );
+			if ( Nera_SAW_Mode::allows_resume() ) {
+				return null;
+			}
 		}
 
 		// Score and swap whatever lapsed while the player was away before deciding
@@ -938,7 +941,7 @@ class Nera_SAW_Run {
 			return $closed;
 		}
 		if ( self::past_come_back_limit( $run ) ) {
-			return self::guard_errored( self::mark_interruption_expired( $run ) );
+			return self::guard_errored( self::close_past_limit( $run ) );
 		}
 
 		$slot = self::get_slot( $run_id, $slot_no );
@@ -2618,25 +2621,29 @@ class Nera_SAW_Run {
 	 * ================================================================== */
 
 	/**
-	 * The latest moment a player may come back to a run under "let the player
-	 * continue": the later of the run's own clock and the lapsed live question's
-	 * deadline plus the resume window, plus the latency grace.
+	 * The latest moment a player may come back to a run, plus the latency grace.
+	 *
+	 * Under "let the player continue": the later of the run's own clock and the
+	 * lapsed live question's deadline plus the resume window. Under "close the
+	 * run": the run's own clock alone, so a dropout shorter than that is played
+	 * through like any other return.
 	 *
 	 * @param object $run Run row.
 	 * @return float|null Unix time, or null when the run has no clock at all.
 	 */
 	private static function come_back_limit( $run ) {
 		$limit = $run->expires_at ? self::ts( $run->expires_at ) : 0;
-		$first = self::next_unanswered_slot( (int) $run->id );
-		if ( $first && $first->deadline_at ) {
-			$limit = max( $limit, self::ts( $first->deadline_at ) + Nera_SAW_Mode::resume_window_seconds() );
+		if ( Nera_SAW_Mode::allows_resume() ) {
+			$first = self::next_unanswered_slot( (int) $run->id );
+			if ( $first && $first->deadline_at ) {
+				$limit = max( $limit, self::ts( $first->deadline_at ) + Nera_SAW_Mode::resume_window_seconds() );
+			}
 		}
 		return $limit ? $limit + Nera_SAW_Constants::LATENCY_GRACE_SECONDS : null;
 	}
 
 	/**
-	 * Has the player stayed away past the come-back limit? Only under "let the
-	 * player continue"; the "close the run" policy closes runs in catch_up().
+	 * Has the player stayed away past the come-back limit?
 	 *
 	 * @param object $run Run row.
 	 * @return bool
@@ -2645,11 +2652,19 @@ class Nera_SAW_Run {
 		if ( ! $run || 'active' !== $run->status || 'errored' === (string) $run->end_reason ) {
 			return false;
 		}
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			return false;
-		}
 		$limit = self::come_back_limit( $run );
 		return null !== $limit && self::ts( current_time( 'mysql' ) ) > $limit;
+	}
+
+	/**
+	 * Close a run past its come-back limit for an administrator, logged in the
+	 * words of the policy in force.
+	 *
+	 * @param object $run Run row.
+	 * @return object The run, refreshed.
+	 */
+	private static function close_past_limit( $run ) {
+		return Nera_SAW_Mode::allows_resume() ? self::mark_interruption_expired( $run ) : self::close_interrupted( $run );
 	}
 
 	/**
@@ -2715,14 +2730,9 @@ class Nera_SAW_Run {
 		}
 
 		$active = self::active_run( (int) $competition_id, (int) $user_id );
-		if ( $active && Nera_SAW_Mode::allows_resume() ) {
-			if ( self::past_come_back_limit( $active ) ) {
-				self::mark_interruption_expired( $active );
-				$active = null;
-			}
-		} elseif ( $active ) {
-			$caught = self::catch_up( $active );
-			$active = is_wp_error( $caught ) ? $active : $caught;
+		if ( $active && self::past_come_back_limit( $active ) ) {
+			self::close_past_limit( $active );
+			$active = null;
 		}
 		if ( $active && 'active' === $active->status && 'errored' !== (string) $active->end_reason ) {
 			return array( 'state' => 'live', 'run' => $active, 'until' => 0 );
@@ -2810,7 +2820,7 @@ class Nera_SAW_Run {
 
 		if ( 'errored' === (string) $run->end_reason || self::past_come_back_limit( $run ) ) {
 			if ( 'errored' !== (string) $run->end_reason ) {
-				self::mark_interruption_expired( $run );
+				self::close_past_limit( $run );
 			}
 			return new WP_Error(
 				'saw_interrupted',
@@ -3140,9 +3150,10 @@ class Nera_SAW_Run {
 	/**
 	 * Settle what lapsed while nobody was watching.
 	 *
-	 * Under "let the player continue": a run past the come-back limit goes to an
+	 * Under either policy: a run past the come-back limit goes to an
 	 * administrator; a live question past its deadline goes through
 	 * return_to_lapsed(); a live question inside its deadline is left as it is.
+	 * A deliberate leave does not come through here: abandon() handles it.
 	 *
 	 * @param object $run Run row.
 	 * @return object|WP_Error The run, refreshed (its status may have changed), or
@@ -3162,25 +3173,8 @@ class Nera_SAW_Run {
 		$grace  = Nera_SAW_Constants::LATENCY_GRACE_SECONDS;
 		$lapsed = $first->deadline_at && ( self::ts( $first->deadline_at ) + $grace ) < $now_ts;
 
-		/*
-		 * Under the "close the run" policy an interruption is not something the
-		 * player plays through — it ends the run and an administrator decides what
-		 * to do with it. Detected here because this is the one place that knows a
-		 * question went by with nobody answering it.
-		 *
-		 * A deliberate leave does not come through here: abandon() handles the
-		 * confirm dialog, and confirming it is a choice under either policy.
-		 */
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			$run_over = $run->expires_at && ( self::ts( $run->expires_at ) + $grace ) < $now_ts;
-			if ( $lapsed || $run_over ) {
-				return self::close_interrupted( $run );
-			}
-			return $run; // Nothing lapsed — a reload inside the current question.
-		}
-
 		if ( self::past_come_back_limit( $run ) ) {
-			return self::mark_interruption_expired( $run );
+			return self::close_past_limit( $run );
 		}
 		if ( ! $lapsed ) {
 			return $run; // The live question, still inside its deadline.
