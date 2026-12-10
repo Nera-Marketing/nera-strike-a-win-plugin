@@ -2844,14 +2844,21 @@ class Nera_SAW_Run {
 
 	/**
 	 * The player is back on a live question whose deadline has passed, with no
-	 * answer recorded: it is scored as a timeout, the question sent ahead (its text
-	 * was in the browser while the player was away) is swapped for an unseen one of
-	 * the same level, and that next question is armed on a full timer.
+	 * answer recorded.
 	 *
-	 * Claimed on the lapsed slot (`answered_at IS NULL`): of parallel requests one
-	 * scores and swaps, the others find the slot taken and write nothing. A write
-	 * that fails rolls the whole return back and reports `failed`, so the caller
-	 * answers with an error instead of the old questions.
+	 * The first return in a run (resume_count 0) is a recovery: nothing is scored,
+	 * the lapsed question and the one sent ahead are swapped for unseen questions of
+	 * the same level and reward, and the lapsed slot starts again on a full timer. A
+	 * later return scores the lapsed question as a timeout, swaps the question sent
+	 * ahead (its text was in the browser while the player was away) and arms it on a
+	 * full timer. A late answer never recovers: the player was there.
+	 *
+	 * A return is claimed on the run row (resume_count moves from the value read to
+	 * the next), so of parallel returns one writes and the others find the count
+	 * moved and write nothing. The lapsed slot is also guarded on its deadline, which
+	 * a late answer racing a recovery relies on. A write that fails rolls the whole
+	 * return back and reports `failed`, so the caller answers with an error instead
+	 * of the old questions.
 	 *
 	 * @param object $run    Run row.
 	 * @param int    $arm_ts When the next question's clock starts.
@@ -2882,27 +2889,68 @@ class Nera_SAW_Run {
 		$lapsed = $open[0];
 		$ahead  = isset( $open[1] ) ? $open[1] : null;
 
+		// Read after the caller decided: a parallel return may have re-armed the slot since.
+		if ( ! $lapsed->deadline_at || self::ts( $lapsed->deadline_at ) + Nera_SAW_Constants::LATENCY_GRACE_SECONDS >= $now_ts ) {
+			return $out;
+		}
+		$resumes = (int) $wpdb->get_var( $wpdb->prepare( "SELECT resume_count FROM {$runs} WHERE id = %d", (int) $run->id ) );
+		$recover = $count && 0 === $resumes;
+
 		// Drawn before the claim, so the transaction holds its row locks only for the
 		// writes. A request that loses the claim drew for nothing and writes nothing.
-		$pick = $ahead ? Nera_SAW_Question_Bank::draw_replacement( (string) $ahead->level_key, (int) $run->competition_id, (int) $run->user_id, self::resume_exclude_ids( $run ), $lang ) : null;
+		$exclude   = self::resume_exclude_ids( $run );
+		$live_pick = $recover ? Nera_SAW_Question_Bank::draw_replacement( (string) $lapsed->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
+		if ( $live_pick ) {
+			$exclude[] = (int) $live_pick['question_id'];
+		}
+		$pick = $ahead ? Nera_SAW_Question_Bank::draw_replacement( (string) $ahead->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
 
-		$ended_ts = $lapsed->deadline_at ? min( self::ts( $lapsed->deadline_at ), $now_ts ) : $now_ts;
-		$wpdb->query( 'START TRANSACTION' );
-		$claimed = self::update_slot(
-			(int) $lapsed->id,
-			array_merge(
-				array(
-					'answered_at'   => gmdate( 'Y-m-d H:i:s', $ended_ts ),
-					'is_correct'    => 0,
-					'outcome'       => 'timeout',
-					'spins_awarded' => 0,
-				),
-				$scored
-			),
-			array( 'answered_at' => null )
+		$ended_ts = min( self::ts( $lapsed->deadline_at ), $now_ts );
+		$guard    = array(
+			'answered_at' => null,
+			'deadline_at' => $lapsed->deadline_at,
 		);
-		$failed = false === $claimed;
-		$ok     = 1 === (int) $claimed;
+		$wpdb->query( 'START TRANSACTION' );
+		$ok     = true;
+		$failed = false;
+		if ( $count && ( $recover || $ahead ) ) {
+			$claim  = $wpdb->query( $wpdb->prepare( "UPDATE {$runs} SET resume_count = resume_count + 1 WHERE id = %d AND resume_count = %d", (int) $run->id, $resumes ) );
+			$failed = false === $claim;
+			$ok     = 1 === (int) $claim;
+		}
+		if ( $ok ) {
+			if ( $recover ) {
+				// Cleared even when the bank has nothing left, so the slot is armed afresh below.
+				$live = array(
+					'served_at'   => null,
+					'deadline_at' => null,
+				);
+				if ( $live_pick ) {
+					$live += array(
+						'question_id'       => (int) $live_pick['question_id'],
+						'question_snapshot' => null,
+						'was_seen'          => (int) $live_pick['was_seen'],
+					);
+				}
+				$claimed = self::update_slot( (int) $lapsed->id, $live, $guard );
+			} else {
+				$claimed = self::update_slot(
+					(int) $lapsed->id,
+					array_merge(
+						array(
+							'answered_at'   => gmdate( 'Y-m-d H:i:s', $ended_ts ),
+							'is_correct'    => 0,
+							'outcome'       => 'timeout',
+							'spins_awarded' => 0,
+						),
+						$scored
+					),
+					$guard
+				);
+			}
+			$failed = false === $claimed;
+			$ok     = 1 === (int) $claimed;
+		}
 		if ( $ok && $pick ) {
 			$swap = self::update_slot(
 				(int) $ahead->id,
@@ -2921,10 +2969,6 @@ class Nera_SAW_Run {
 			if ( 0 === $swap ) {
 				$pick = null;
 			}
-		}
-		if ( $ok && $ahead && $count ) {
-			$failed = false === $wpdb->query( $wpdb->prepare( "UPDATE {$runs} SET resume_count = resume_count + 1 WHERE id = %d", (int) $run->id ) );
-			$ok     = ! $failed;
 		}
 		$db_error = (string) $wpdb->last_error;
 		$wpdb->query( $ok ? 'COMMIT' : 'ROLLBACK' );
@@ -2947,30 +2991,48 @@ class Nera_SAW_Run {
 		}
 
 		$out['claimed'] = true;
-		if ( ! $ahead ) {
+		if ( ! $recover && ! $ahead ) {
 			return $out;
 		}
 
-		$next = self::get_slot( (int) $run->id, (int) $ahead->slot_no );
+		// The recovered slot is the live one again; otherwise the question ahead is next.
+		$next = self::get_slot( (int) $run->id, (int) ( $recover ? $lapsed->slot_no : $ahead->slot_no ) );
 		if ( $next && ! $next->answered_at ) {
 			self::stamp_slot( $run, $next, $config, $arm_ts );
 			$out['next'] = $next;
 		}
-		$out['swapped'] = (bool) $pick;
+		$out['swapped'] = (bool) $pick || (bool) $live_pick;
 
-		if ( $pick ) {
-			// The old question's text reached the browser.
-			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, array( (int) $ahead->question_id ) );
+		$swaps  = array();
+		$failed = array();
+		if ( $recover ) {
+			if ( $live_pick ) {
+				$swaps[] = array(
+					'slot_no' => (int) $lapsed->slot_no,
+					'old'     => (int) $lapsed->question_id,
+					'new'     => (int) $live_pick['question_id'],
+				);
+			} else {
+				$failed[] = (int) $lapsed->slot_no;
+			}
 		}
-
-		if ( class_exists( 'Nera_SAW_Log' ) ) {
-			$swaps = $pick ? array(
-				array(
+		if ( $ahead ) {
+			if ( $pick ) {
+				$swaps[] = array(
 					'slot_no' => (int) $ahead->slot_no,
 					'old'     => (int) $ahead->question_id,
 					'new'     => (int) $pick['question_id'],
-				),
-			) : array();
+				);
+			} else {
+				$failed[] = (int) $ahead->slot_no;
+			}
+		}
+		if ( $swaps ) {
+			// The old questions' text reached the browser.
+			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, wp_list_pluck( $swaps, 'old' ) );
+		}
+
+		if ( class_exists( 'Nera_SAW_Log' ) ) {
 			Nera_SAW_Log::add(
 				'run_resume',
 				array(
@@ -2979,14 +3041,17 @@ class Nera_SAW_Run {
 					'tier_key'       => (string) $run->tier_key,
 					'user_id'        => (int) $run->user_id,
 					'slot_no'        => (int) $lapsed->slot_no,
-					'message'        => sprintf( 'Lapsed question %d scored as timed out, %d question swapped', (int) $lapsed->slot_no, count( $swaps ) ),
+					'message'        => $recover
+						? sprintf( 'Lapsed question %d recovered on a full timer, %d question(s) swapped', (int) $lapsed->slot_no, count( $swaps ) )
+						: sprintf( 'Lapsed question %d scored as timed out, %d question swapped', (int) $lapsed->slot_no, count( $swaps ) ),
 					'context'        => array(
 						'trigger'          => $count ? 'return' : 'late_answer',
+						'recovered'        => $recover,
 						'lapsed_slot'      => (int) $lapsed->slot_no,
 						'restored_seconds' => 0,
 						'swapped'          => count( $swaps ),
 						'swaps'            => $swaps,
-						'swap_failed'      => $pick ? array() : array( (int) $ahead->slot_no ),
+						'swap_failed'      => $failed,
 					),
 				)
 			);
