@@ -224,7 +224,7 @@ class Nera_SAW_Frontend {
 
 		// The quiz bar and the playing-for banner: the competition's name, prize
 		// photo and market value (already formatted, empty when not set), and each
-		// tier's label and multiplier keyed by tier key ("Quiz 1 of 3 · Premium ×10").
+		// tier's label and multiplier keyed by tier key ("Quiz 1 of 3 · Gold ×6").
 		$quiz_competition = array(
 			'name'  => '',
 			'value' => '',

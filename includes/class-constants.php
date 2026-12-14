@@ -131,6 +131,11 @@ class Nera_SAW_Constants {
 	const TEXT_CONTRAST_TARGET = 4.5;
 
 	/**
+	 * Lowest price an admin may set for a paid quiz tier, globally or per competition.
+	 */
+	const MIN_QUIZ_PRICE = 10.0;
+
+	/**
 	 * Default global difficulty ladder + default per-level tickets-per-correct.
 	 * Admin-managed (add/rename/extend/soft-delete); tickets overridable per
 	 * competition. Ordered ascending (rank 1 = easiest). 'reward' = default
@@ -220,8 +225,8 @@ class Nera_SAW_Constants {
 			'referral_enabled'                 => 0,
 			'referral_cap'                     => 5,
 			'tiers'              => array(
-				array( 'key' => 'standard', 'label' => 'Standard', 'price' => 5.0,  'multiplier' => 1,  'ceiling' => 0 ),
-				array( 'key' => 'premium',  'label' => 'Premium',  'price' => 25.0, 'multiplier' => 10, 'ceiling' => 0 ),
+				array( 'key' => 'standard', 'label' => 'Standard', 'price' => 10.0, 'multiplier' => 1, 'ceiling' => 0 ),
+				array( 'key' => 'premium',  'label' => 'Premium',  'price' => 25.0, 'multiplier' => 6, 'ceiling' => 0 ),
 			),
 		);
 	}
@@ -239,6 +244,32 @@ class Nera_SAW_Constants {
 			'frontend_ui'   => true,
 			'quiz_feedback' => true,
 		);
+	}
+
+	/**
+	 * Whether an admin may save a quiz tier price: at least the minimum, or unchanged from what is
+	 * already saved, so a lower price stored before the minimum existed still saves untouched.
+	 *
+	 * @param float      $price  Posted price.
+	 * @param float|null $stored Saved price, null when there is none.
+	 * @return bool
+	 */
+	public static function quiz_price_allowed( $price, $stored = null ) {
+		if ( null !== $stored && abs( (float) $price - (float) $stored ) < 0.005 ) {
+			return true;
+		}
+		return (float) $price >= self::MIN_QUIZ_PRICE;
+	}
+
+	/**
+	 * Admin notice for a refused quiz price.
+	 *
+	 * @return string Plain text.
+	 */
+	public static function quiz_price_refused_message() {
+		$min = function_exists( 'wc_price' ) ? html_entity_decode( wp_strip_all_tags( wc_price( self::MIN_QUIZ_PRICE ) ), ENT_QUOTES, 'UTF-8' ) : number_format( self::MIN_QUIZ_PRICE, 2 );
+		/* translators: %s: minimum price */
+		return sprintf( __( 'A quiz price must be at least %s. The lower price was not saved and the previous price was kept.', 'nera-strikeawin' ), $min );
 	}
 
 	/**

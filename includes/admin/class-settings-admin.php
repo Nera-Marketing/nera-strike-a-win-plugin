@@ -129,16 +129,31 @@ class Nera_SAW_Settings_Admin {
 		$referral_cap = isset( $_POST['referral_cap'] ) ? (int) $_POST['referral_cap'] : Nera_SAW_Referral::CAP_DEFAULT;
 		$referral_cap = $referral_cap >= 1 ? $referral_cap : Nera_SAW_Referral::CAP_DEFAULT;
 
+		$stored_prices = array();
+		foreach ( Nera_SAW_Constants::global_tiers() as $stored_tier ) {
+			$stored_prices[ (string) $stored_tier['key'] ] = (float) $stored_tier['price'];
+		}
+		$price_refused = false;
+
 		$tiers = array();
 		foreach ( (array) ( $_POST['tier'] ?? array() ) as $row ) {
 			$key = isset( $row['key'] ) ? sanitize_key( $row['key'] ) : '';
 			if ( '' === $key ) {
 				continue;
 			}
+			$price  = isset( $row['price'] ) ? (float) $row['price'] : 0;
+			$stored = $stored_prices[ $key ] ?? null;
+			if ( ! Nera_SAW_Constants::quiz_price_allowed( $price, $stored ) ) {
+				$price_refused = true;
+				if ( null === $stored ) {
+					continue; // A new tier has no previous price to keep.
+				}
+				$price = $stored;
+			}
 			$tiers[] = array(
 				'key'        => $key,
 				'label'      => isset( $row['label'] ) ? sanitize_text_field( wp_unslash( $row['label'] ) ) : ucfirst( $key ),
-				'price'      => isset( $row['price'] ) ? (float) $row['price'] : 0,
+				'price'      => $price,
 				'multiplier' => isset( $row['multiplier'] ) ? max( 1, (int) $row['multiplier'] ) : 1,
 				'ceiling'    => isset( $row['ceiling'] ) ? max( 0, (int) $row['ceiling'] ) : 0,
 			);
@@ -194,6 +209,9 @@ class Nera_SAW_Settings_Admin {
 		}
 
 		$args = array( 'page' => self::SLUG, 'saw_saved' => '1' );
+		if ( $price_refused ) {
+			$args['saw_price_refused'] = '1';
+		}
 
 		/*
 		 * Switching to "close the run" settles whatever was already stuck, under the
@@ -224,6 +242,9 @@ class Nera_SAW_Settings_Admin {
 
 		if ( isset( $_GET['saw_saved'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Settings saved.', 'nera-strikeawin' ) . '</p></div>';
+		}
+		if ( isset( $_GET['saw_price_refused'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			echo '<div class="notice notice-error saw-price-refused"><p>' . esc_html( Nera_SAW_Constants::quiz_price_refused_message() ) . '</p></div>';
 		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended
