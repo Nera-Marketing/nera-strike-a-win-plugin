@@ -193,7 +193,11 @@ class Nera_SAW_Free_Signup {
 	 */
 	public static function normalise_phone( $country, $number ) {
 		$country = strtoupper( sanitize_key( (string) $country ) );
-		$number  = trim( (string) $number );
+		// Numbers pasted from contacts carry invisible direction and joiner marks; left in,
+		// the digits after a leading mark would be read as a national number.
+		$number  = (string) $number;
+		$clean   = preg_replace( '/[\x{00AD}\x{061C}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{FEFF}]/u', '', $number );
+		$number  = trim( null === $clean ? $number : $clean );
 		$error   = new WP_Error( 'saw_invalid_phone', Nera_SAW_I18n::t( 'Enter a valid mobile number.' ) );
 		if ( ! isset( self::COUNTRIES[ $country ] ) ) {
 			return $error;

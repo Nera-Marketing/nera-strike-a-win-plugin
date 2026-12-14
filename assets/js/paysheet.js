@@ -205,7 +205,7 @@
 	function phoneValid( input ) {
 		var row = input.closest( '.saw-field' );
 		var country = row ? row.querySelector( 'select' ) : null;
-		var value = input.value.replace( /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '' ).replace( /[\u2010-\u2015\u2212]/g, '-' ).trim();
+		var value = input.value.replace( /[\u00ad\u061c\u200b-\u200d\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '' ).replace( /[\u2010-\u2015\u2212]/g, '-' ).trim();
 		if ( value.replace( /[\s#0-9_\-+/().]/g, '' ) ) {
 			return false;
 		}
