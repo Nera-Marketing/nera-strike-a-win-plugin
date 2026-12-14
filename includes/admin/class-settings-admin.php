@@ -477,7 +477,7 @@ class Nera_SAW_Settings_Admin {
 			checked( Nera_SAW_Wallet::page_enabled(), true, false ),
 			esc_html__( 'Show the wallet page and top-up', 'nera-strikeawin' )
 		);
-		echo '<p class="saw-muted">' . esc_html__( 'Off: My account has no Wallet row, the wallet page sends players to My account, and no top-up can start. Wallet stays a payment method while it is ticked under Checkout, with the balance players already have.', 'nera-strikeawin' ) . '</p>';
+		echo '<p class="saw-muted">' . esc_html__( 'Off: My account has no Wallet row, the wallet page and its transactions history send players to My account, and no top-up can start. Wallet stays a payment method while it is ticked under Checkout, with the balance players already have.', 'nera-strikeawin' ) . '</p>';
 		echo '<h3>' . esc_html__( 'Top-up limits', 'nera-strikeawin' ) . '</h3>';
 		echo '<p class="saw-muted">' . esc_html__( 'The most a player may add to their wallet. Checked on every way of topping up (the form, the cart and checkout, and the REST route); credits an administrator adds by hand are not top-ups and are not limited. A day is the calendar day in the site\'s timezone, and counts top-ups that have been paid. 0 means no limit. These two figures are provisional until the client confirms them.', 'nera-strikeawin' ) . '</p>';
 		echo '<div class="saw-field-row">';
