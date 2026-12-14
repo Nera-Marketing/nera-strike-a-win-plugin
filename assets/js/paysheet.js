@@ -198,15 +198,21 @@
 
 	// The free sign-up's rule, as the server applies it: a number in international form (+ or 00)
 	// must start with the picked country's dial code, then 6 to 14 digits once a trunk 0 is dropped
-	// (Italian numbers keep theirs). With no picker in the row only the length is checked.
+	// (Italian numbers keep theirs). With no picker in the row only the length is checked. Either way
+	// only digits, spaces and phone punctuation are accepted: that check is the pay sheet's own (the
+	// server strips non-digits). Numbers pasted from contacts can carry direction marks and Unicode
+	// dashes, so they are cleaned first.
 	function phoneValid( input ) {
 		var row = input.closest( '.saw-field' );
 		var country = row ? row.querySelector( 'select' ) : null;
-		var value = input.value.trim();
+		var value = input.value.replace( /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '' ).replace( /[\u2010-\u2015\u2212]/g, '-' ).trim();
+		if ( value.replace( /[\s#0-9_\-+/().]/g, '' ) ) {
+			return false;
+		}
 		var prefix = value.match( /^(\+|00)/ );
 		var digits = ( prefix ? value.slice( prefix[0].length ) : value ).replace( /\D+/g, '' );
 		if ( ! country ) {
-			return ! value.replace( /[\s#0-9_\-+/().]/g, '' ) && digits.length >= 6 && digits.length <= 14;
+			return digits.length >= 6 && digits.length <= 14;
 		}
 		var code = country.value;
 		var option = country.options[ country.selectedIndex ];
