@@ -174,7 +174,7 @@ Nera_SAW_Router::part(
 					<?php
 					$saw_key     = (string) $saw_tier['key'];
 					$saw_runs    = isset( $saw_balances[ $saw_key ] ) ? (int) $saw_balances[ $saw_key ] : 0;
-					$saw_offered = Nera_SAW_Competition_Config::tier_offered( $saw_config, $saw_competition_id, $saw_key );
+					$saw_offered = ! Nera_SAW_Competition_Config::is_free( $saw_competition_id ) && Nera_SAW_Competition_Config::tier_offered( $saw_config, $saw_competition_id, $saw_key );
 					?>
 					<li>
 						<div class="saw-tier saw-tier--start">
@@ -238,7 +238,7 @@ Nera_SAW_Router::part(
 				<?php endforeach; ?>
 			</ul>
 
-			<?php if ( ! $saw_has_runs ) : ?>
+			<?php if ( ! $saw_has_runs && ! Nera_SAW_Competition_Config::is_free( $saw_competition_id ) ) : ?>
 				<p class="saw-buy__risk">
 					<?php
 					echo wp_kses_post(

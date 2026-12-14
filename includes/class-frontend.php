@@ -767,7 +767,7 @@ class Nera_SAW_Frontend {
 					. ' data-tier="' . esc_attr( $key ) . '"'
 					. ' data-nonce="' . esc_attr( $token ) . '">'
 					. esc_html__( 'Play quiz', 'nera-strikeawin' ) . '</button>';
-			} elseif ( ! $offered ) {
+			} elseif ( ! $offered || Nera_SAW_Competition_Config::is_free( $competition_id ) ) {
 				$html .= '<span class="saw-btn saw-btn-disabled">' . esc_html__( 'Unavailable', 'nera-strikeawin' ) . '</span>';
 			} else {
 				$buy_url = add_query_arg(
@@ -784,7 +784,7 @@ class Nera_SAW_Frontend {
 
 		$html .= '</ul>';
 
-		if ( ! $has_playable ) {
+		if ( ! $has_playable && ! Nera_SAW_Competition_Config::is_free( $competition_id ) ) {
 			$html .= '<p class="saw-tier-pick__empty">' . sprintf(
 				/* translators: %s competition page url */
 				wp_kses_post( __( 'No runs left for this competition. <a href="%s">Buy an entry</a> to play.', 'nera-strikeawin' ) ),

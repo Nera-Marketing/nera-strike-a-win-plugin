@@ -25,6 +25,7 @@ class Nera_SAW_Free {
 		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'refuse_add_to_cart' ), 5, 2 );
 		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'check_cart' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'redirect_competition_page' ), 5 );
+		add_action( 'template_redirect', array( __CLASS__, 'redirect_spent_play_page' ), 5 );
 	}
 
 	/**
@@ -286,6 +287,26 @@ class Nera_SAW_Free {
 	}
 
 	/**
+	 * Whether the player's free run on this competition is spent: their free grant has
+	 * been used (the rule start() refuses with 'used') and no run of theirs is still in
+	 * progress there, so the Free page shows where they stand instead of the start button.
+	 *
+	 * @param int $user_id        User ID.
+	 * @param int $competition_id Free competition ID.
+	 * @return bool
+	 */
+	public static function played( $user_id, $competition_id ) {
+		if ( (int) $user_id < 1 || (int) $competition_id < 1 ) {
+			return false;
+		}
+		$grant = Nera_SAW_Run_Grants::free_grant( $user_id, $competition_id );
+		if ( ! $grant || ( 'active' === $grant->status && (int) $grant->consumed < (int) $grant->qty ) ) {
+			return false;
+		}
+		return ! Nera_SAW_Run::blocks_new_run( Nera_SAW_Run::live_state( $user_id, $competition_id ) );
+	}
+
+	/**
 	 * The tier key a free run uses on this competition, or '' when it has none.
 	 *
 	 * @param array $config Competition config.
@@ -370,6 +391,37 @@ class Nera_SAW_Free {
 		$slug = get_query_var( Nera_SAW_Router::QV_ARG );
 		$post = $slug ? get_page_by_path( sanitize_title( $slug ), OBJECT, 'product' ) : null;
 		if ( ! $post || ! Nera_SAW_Competition_Config::is_free( $post->ID ) ) {
+			return;
+		}
+		$url = self::page_url();
+		if ( '' === $url ) {
+			return;
+		}
+		wp_safe_redirect( $url, 302 );
+		exit;
+	}
+
+	/**
+	 * The play page of a free competition with nothing to play (no run left, no run in
+	 * progress or waiting for review) goes to the Free page: a free competition has no
+	 * paid tiers, and a Buy link there could only lead to a refused, empty basket.
+	 */
+	public static function redirect_spent_play_page() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$competition_id = isset( $_GET[ Nera_SAW_Play_Page::QV_COMPETITION ] ) ? absint( wp_unslash( $_GET[ Nera_SAW_Play_Page::QV_COMPETITION ] ) ) : 0;
+		if ( ! $competition_id || ! Nera_SAW_Competition_Config::is_free( $competition_id ) ) {
+			return;
+		}
+		$pages = array( Nera_SAW_Play_Page::get_page_id() );
+		if ( class_exists( 'Nera_SAW_Standalone_Pages' ) ) {
+			$pages[] = Nera_SAW_Standalone_Pages::page_id( 'play' );
+		}
+		$pages = array_filter( array_map( 'intval', $pages ) );
+		if ( ! $pages || ! is_page( $pages ) ) {
+			return;
+		}
+		$user_id = get_current_user_id();
+		if ( $user_id && ( Nera_SAW_Run_Grants::balance_total( $user_id, $competition_id ) > 0 || 'none' !== Nera_SAW_Run::live_state( $user_id, $competition_id )['state'] ) ) {
 			return;
 		}
 		$url = self::page_url();
