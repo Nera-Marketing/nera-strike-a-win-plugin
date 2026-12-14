@@ -85,6 +85,8 @@ class Nera_SAW_Rest {
 					// language screen. Validated against the competition's actually
 					// playable languages inside Nera_SAW_Run::start(), not here.
 					'language'       => array( 'required' => false, 'sanitize_callback' => 'sanitize_key' ),
+					// "Continue your run": pick up an existing run, never start one.
+					'resume'         => array( 'required' => false, 'sanitize_callback' => 'absint' ),
 				),
 				'callback'            => array( __CLASS__, 'start' ),
 			)
@@ -109,6 +111,7 @@ class Nera_SAW_Rest {
 				'args'                => array(
 					'slot'   => array( 'required' => true, 'sanitize_callback' => 'absint' ),
 					'option' => array( 'required' => false, 'sanitize_callback' => 'sanitize_text_field' ),
+					'qkey'   => array( 'required' => false, 'sanitize_callback' => 'sanitize_key' ),
 				),
 				'callback'            => array( __CLASS__, 'answer' ),
 			)
@@ -132,16 +135,6 @@ class Nera_SAW_Rest {
 				'methods'             => 'POST',
 				'permission_callback' => array( __CLASS__, 'require_login' ),
 				'callback'            => array( __CLASS__, 'share' ),
-			)
-		);
-
-		register_rest_route(
-			self::NS,
-			'/run/(?P<id>\d+)/heartbeat',
-			array(
-				'methods'             => 'POST',
-				'permission_callback' => array( __CLASS__, 'require_login' ),
-				'callback'            => array( __CLASS__, 'heartbeat' ),
 			)
 		);
 
@@ -216,8 +209,20 @@ class Nera_SAW_Rest {
 			);
 		}
 
-		$result = Nera_SAW_Run::start( $competition_id, $tier, get_current_user_id(), $language );
-		if ( ! is_wp_error( $result ) ) {
+		$resume = ! empty( $req->get_param( 'resume' ) );
+		$result = Nera_SAW_Run::start( $competition_id, $tier, get_current_user_id(), $language, $resume );
+		if ( $resume && ! is_wp_error( $result ) && 'finalized' === ( $result['status'] ?? '' ) ) {
+			Nera_SAW_Log::add(
+				'run_resume_ended',
+				array(
+					'run_id'         => (int) ( $result['run_id'] ?? 0 ),
+					'competition_id' => $competition_id,
+					'tier_key'       => $tier,
+					'user_id'        => get_current_user_id(),
+					'message'        => 'Continue on a run that had already ended: its result was shown',
+				)
+			);
+		} elseif ( ! is_wp_error( $result ) ) {
 			Nera_SAW_Log::add(
 				'run_start',
 				array(
@@ -270,7 +275,8 @@ class Nera_SAW_Rest {
 			(int) $req['id'],
 			get_current_user_id(),
 			(int) $req['slot'],
-			(string) $req->get_param( 'option' )
+			(string) $req->get_param( 'option' ),
+			(string) $req->get_param( 'qkey' )
 		);
 		if ( ! is_wp_error( $result ) ) {
 			$r       = isset( $result['result'] ) ? (array) $result['result'] : array();
@@ -315,19 +321,6 @@ class Nera_SAW_Rest {
 			);
 		}
 		return self::respond( $result, array( 'op' => 'complete', 'run_id' => (int) $req['id'] ) );
-	}
-
-	/**
-	 * POST /run/{id}/heartbeat — the client is still here (ADR 0030).
-	 *
-	 * @param WP_REST_Request $req Request.
-	 * @return WP_REST_Response|WP_Error
-	 */
-	public static function heartbeat( WP_REST_Request $req ) {
-		return self::respond(
-			Nera_SAW_Run::heartbeat( (int) $req['id'], get_current_user_id() ),
-			array( 'op' => 'heartbeat', 'run_id' => (int) $req['id'] )
-		);
 	}
 
 	/**
@@ -381,7 +374,7 @@ class Nera_SAW_Rest {
 	 */
 	public static function client_log( WP_REST_Request $req ) {
 		$event = sanitize_key( (string) $req->get_param( 'event' ) );
-		if ( ! in_array( $event, array( 'client_error', 'client_stall' ), true ) ) {
+		if ( ! in_array( $event, array( 'client_error', 'client_stall', 'client_network' ), true ) ) {
 			$event = 'client_error';
 		}
 
@@ -408,14 +401,17 @@ class Nera_SAW_Rest {
 				'context'        => array(
 					'phase'  => sanitize_text_field( (string) $req->get_param( 'phase' ) ),
 					'path'   => sanitize_text_field( (string) $req->get_param( 'path' ) ),
-					'status' => (int) $req->get_param( 'status' ),
+					'status'  => (int) $req->get_param( 'status' ),
+					'stalled' => (int) $req->get_param( 'stalled' ),
 				),
 			)
 		);
 
 		// A client error/stall means the run may be stuck mid-quiz: flag it so an
 		// admin can restore it (ADR 0013). No-op unless still active + owned.
-		if ( $run_id > 0 ) {
+		// A request that got no reply is not flagged: the player's Try again resends
+		// it, and an errored run would refuse that retry.
+		if ( $run_id > 0 && 'client_network' !== $event ) {
 			Nera_SAW_Run::mark_errored( $run_id, get_current_user_id() );
 		}
 

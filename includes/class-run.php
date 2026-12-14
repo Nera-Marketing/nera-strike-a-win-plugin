@@ -26,12 +26,18 @@ class Nera_SAW_Run {
 	 * Start (or resume) a run for a Competition + Tier, consuming one run from the
 	 * player's balance (FIFO). Resumes an existing active run without consuming.
 	 *
+	 * With $resume (a "Continue your run" press) nothing is ever consumed: when no run
+	 * is in progress the player's latest run on this competition and tier is returned
+	 * if it has ended, so the page shows its result.
+	 *
 	 * @param int    $competition_id Competition product ID.
 	 * @param string $tier_key       Tier key.
 	 * @param int    $user_id        Acting user ID.
+	 * @param string $language       Requested language, or ''.
+	 * @param bool   $resume         Continue an existing run only.
 	 * @return array|WP_Error Run state payload, or WP_Error.
 	 */
-	public static function start( $competition_id, $tier_key, $user_id, $language = '' ) {
+	public static function start( $competition_id, $tier_key, $user_id, $language = '', $resume = false ) {
 		global $wpdb;
 
 		// Two Starts at once would both find no active run and both consume a run
@@ -43,7 +49,7 @@ class Nera_SAW_Run {
 			return new WP_Error( 'saw_start_busy', __( 'Your run is still starting. Please try again.', 'nera-strikeawin' ), array( 'status' => 409 ) );
 		}
 		try {
-			return self::start_locked( $competition_id, $tier_key, $user_id, $language );
+			return self::start_locked( $competition_id, $tier_key, $user_id, $language, (bool) $resume );
 		} finally {
 			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
 		}
@@ -69,9 +75,10 @@ class Nera_SAW_Run {
 	 * @param string $tier_key       Tier key.
 	 * @param int    $user_id        Acting user ID.
 	 * @param string $language       Requested language, or ''.
+	 * @param bool   $resume         Continue an existing run only.
 	 * @return array|WP_Error Run state payload, or WP_Error.
 	 */
-	private static function start_locked( $competition_id, $tier_key, $user_id, $language ) {
+	private static function start_locked( $competition_id, $tier_key, $user_id, $language, $resume = false ) {
 		$competition_id = (int) $competition_id;
 		$user_id        = (int) $user_id;
 		$tier_key       = (string) $tier_key;
@@ -90,6 +97,12 @@ class Nera_SAW_Run {
 		}
 		if ( null !== $resumed ) {
 			return $resumed;
+		}
+
+		// A Continue that arrives after its run ended (a reload or tab close abandoned
+		// it while the page still offered Continue) must not buy a new run.
+		if ( $resume ) {
+			return self::ended_run_state( $competition_id, $tier_key, $user_id );
 		}
 
 		// Consume one run from the balance (FIFO, attributed to the granting order).
@@ -268,6 +281,70 @@ class Nera_SAW_Run {
 	}
 
 	/**
+	 * The player's latest run on a competition and tier, whatever its status.
+	 *
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @param int    $user_id        User ID.
+	 * @return object|null Run row.
+	 */
+	private static function latest_run( $competition_id, $tier_key, $user_id ) {
+		global $wpdb;
+		$t = Nera_SAW_Database::table( 'runs' );
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$t} WHERE user_id = %d AND competition_id = %d AND tier_key = %s ORDER BY id DESC LIMIT 1",
+				(int) $user_id,
+				(int) $competition_id,
+				(string) $tier_key
+			)
+		);
+	}
+
+	/**
+	 * The player's latest run on a competition and tier when it has ended, so a late
+	 * "Continue your run" link can open its result.
+	 *
+	 * @param int    $user_id        User ID.
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @return object|null Finalized run row, or null.
+	 */
+	public static function ended_run( $user_id, $competition_id, $tier_key ) {
+		if ( (int) $user_id < 1 || '' === (string) $tier_key ) {
+			return null;
+		}
+		$run = self::latest_run( (int) $competition_id, (string) $tier_key, (int) $user_id );
+		return ( $run && 'finalized' === $run->status ) ? $run : null;
+	}
+
+	/**
+	 * What a Continue press gets when no run is in progress: the ended run's state
+	 * (the page shows its result), or an error. Never consumes a run.
+	 *
+	 * @param int    $competition_id Competition ID.
+	 * @param string $tier_key       Tier key.
+	 * @param int    $user_id        User ID.
+	 * @return array|WP_Error
+	 */
+	private static function ended_run_state( $competition_id, $tier_key, $user_id ) {
+		$run = self::latest_run( $competition_id, $tier_key, $user_id );
+		if ( ! $run ) {
+			return new WP_Error( 'saw_nothing_to_resume', __( 'There is no run to continue.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+		}
+		if ( 'finalized' === $run->status ) {
+			return self::state( $run );
+		}
+		// Still active but closed after an interruption (the "close" policy, or past the
+		// come-back limit): it waits for an administrator.
+		return new WP_Error(
+			'saw_interrupted',
+			__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+			array( 'status' => 409 )
+		);
+	}
+
+	/**
 	 * Resume an active run, redrawing slots when the live distribution changed
 	 * and the player has not answered yet (so admin edits apply immediately).
 	 *
@@ -281,22 +358,22 @@ class Nera_SAW_Run {
 			return null;
 		}
 
-		// Held too long without a Resume: it goes to an administrator, and this
-		// Start begins a fresh run from the balance instead.
-		if ( self::interruption_expired( $active ) ) {
-			self::mark_interruption_expired( $active );
-			return null;
+		// Gone past the come-back limit: it goes to an administrator. Under "let the
+		// player continue" this Start begins a fresh run from the balance instead;
+		// under "close the run" the player is told the run was closed (below).
+		if ( self::past_come_back_limit( $active ) ) {
+			$active = self::close_past_limit( $active );
+			if ( Nera_SAW_Mode::allows_resume() ) {
+				return null;
+			}
 		}
 
-		// An explicit Start on a held run is a Resume: the clock picks up where the
-		// last heartbeat left it.
-		if ( self::pending_info( $active ) ) {
-			$active = self::thaw( $active );
-		}
-
-		// Score whatever lapsed while the player was away before deciding where they
-		// land, as serve_slot() does.
+		// Score and swap whatever lapsed while the player was away before deciding
+		// where they land, as serve_slot() does.
 		$active = self::catch_up( $active );
+		if ( is_wp_error( $active ) ) {
+			return $active;
+		}
 		if ( 'errored' === (string) $active->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
@@ -556,14 +633,17 @@ class Nera_SAW_Run {
 		// Settle anything that lapsed while the player was away before deciding
 		// what to serve. This is what makes a reconnect land on the live question.
 		$run = self::catch_up( $run );
+		if ( is_wp_error( $run ) ) {
+			return $run;
+		}
 
 		if ( 'active' !== $run->status ) {
 			return self::state( $run );
 		}
 
-		$held = self::guard_held( $run );
-		if ( $held ) {
-			return $held;
+		$closed = self::guard_errored( $run );
+		if ( $closed ) {
+			return $closed;
 		}
 
 		$slot = self::get_slot( $run_id, $slot_no );
@@ -589,6 +669,11 @@ class Nera_SAW_Run {
 		// with the reveal hold, and a request that read the row before that must
 		// keep the stored deadline rather than restart it.
 		self::stamp_slot( $run, $slot, is_array( $config ) ? $config : array(), self::ts( current_time( 'mysql' ) ) );
+		// No deadline after the stamp means the write itself failed: the question
+		// has no clock, so serving it would show it as already timed out.
+		if ( empty( $slot->deadline_at ) ) {
+			return self::answer_failed_error();
+		}
 
 		$remaining = max( 0, ( self::ts( $slot->deadline_at ) - self::ts( current_time( 'mysql' ) ) ) );
 
@@ -701,7 +786,7 @@ class Nera_SAW_Run {
 	 *
 	 * @param object     $slot     Run slot row.
 	 * @param array|null $snapshot Its snapshot, when the caller already has it.
-	 * @return array{slot_no:int, question:string, answers:array}|null Null when the question is gone.
+	 * @return array{slot_no:int, question:string, answers:array, qkey:string}|null Null when the question is gone.
 	 */
 	private static function slot_content( $slot, $snapshot = null ) {
 		$snapshot = $snapshot ? $snapshot : self::ensure_slot_snapshot( $slot );
@@ -724,7 +809,22 @@ class Nera_SAW_Run {
 			'slot_no'  => (int) $slot->slot_no,
 			'question' => (string) $snapshot['question_text'],
 			'answers'  => $answers,
+			'qkey'     => self::question_key( (int) $slot->run_id, (int) $slot->slot_no, (int) $slot->question_id ),
 		);
+	}
+
+	/**
+	 * The key a page sends back with its answer, naming the question it showed. It
+	 * changes whenever a slot's question is swapped, and is a keyed hash rather than
+	 * the bank id so it gives nothing to look answers up by. Recomputed, never stored.
+	 *
+	 * @param int $run_id      Run ID.
+	 * @param int $slot_no     Slot number.
+	 * @param int $question_id The slot's question.
+	 * @return string 16 hex characters.
+	 */
+	public static function question_key( $run_id, $slot_no, $question_id ) {
+		return substr( wp_hash( 'saw_q|' . (int) $run_id . '|' . (int) $slot_no . '|' . (int) $question_id ), 0, 16 );
 	}
 
 	/**
@@ -903,9 +1003,10 @@ class Nera_SAW_Run {
 	 * @param int    $user_id Acting user.
 	 * @param int    $slot_no Slot number.
 	 * @param string $chosen  Chosen option a-d (or '' for none).
+	 * @param string $qkey    The question_key() of the question the page showed; '' to score whatever the slot holds.
 	 * @return array|WP_Error
 	 */
-	public static function submit_answer( $run_id, $user_id, $slot_no, $chosen ) {
+	public static function submit_answer( $run_id, $user_id, $slot_no, $chosen, $qkey = '' ) {
 		$run = self::owned_run( $run_id, $user_id );
 		if ( is_wp_error( $run ) ) {
 			return $run;
@@ -914,17 +1015,24 @@ class Nera_SAW_Run {
 			return self::state( $run );
 		}
 
-		// An answer arriving on a held run is a stale tab or a client that lost its
-		// connection and is back: it must Resume first, or it would answer against a
-		// clock that has been frozen since the last heartbeat.
-		$held = self::guard_held( $run );
-		if ( $held ) {
-			return $held;
+		$closed = self::guard_errored( $run );
+		if ( $closed ) {
+			return $closed;
+		}
+		if ( self::past_come_back_limit( $run ) ) {
+			return self::guard_errored( self::close_past_limit( $run ) );
 		}
 
 		$slot = self::get_slot( $run_id, $slot_no );
 		if ( ! $slot || ! $slot->served_at ) {
 			return new WP_Error( 'saw_not_served', __( 'Slot was not served.', 'nera-strikeawin' ) );
+		}
+		// A swap (a return to a lapsed question) can replace the question while an
+		// answer for the old one is on its way: scoring it against the new one would
+		// spend the new question on an answer the player never gave to it.
+		$qkey = (string) $qkey;
+		if ( '' !== $qkey && ! hash_equals( self::question_key( (int) $run_id, (int) $slot_no, (int) $slot->question_id ), $qkey ) ) {
+			return self::stale_question_error( $run );
 		}
 		if ( $slot->answered_at ) {
 			return self::answered_error( $run, $slot_no );
@@ -962,9 +1070,37 @@ class Nera_SAW_Run {
 		}
 
 		$answered_at = current_time( 'mysql' );
-		// Scored only if still unanswered: of parallel answers for one slot, one
-		// write lands and the others are told the slot is taken.
-		$scored = self::update_slot(
+		$config      = json_decode( (string) $run->config_snapshot, true );
+		$config      = is_array( $config ) ? $config : array();
+
+		// A late answer on the live question is a return to a lapsed question: the
+		// question sent ahead was in the browser all that time, so it is swapped too.
+		$first = $timed_out ? self::next_unanswered_slot( $run_id ) : null;
+		$lapse = null;
+		if ( $first && (int) $first->id === (int) $slot->id ) {
+			$lapse = self::return_to_lapsed(
+				$run,
+				self::ts( $answered_at ) + self::feedback_hold_seconds(),
+				false,
+				array(
+					'answered_at'  => $answered_at,
+					'chosen_index' => null,
+					'chosen_text'  => null,
+					'correct_text' => $correct_txt,
+				)
+			);
+			if ( $lapse['failed'] ) {
+				return self::answer_failed_error();
+			}
+			if ( ! $lapse['claimed'] ) {
+				return self::answered_error( $run, $slot_no );
+			}
+		}
+
+		// Scored only if still unanswered and still on the question and clock read
+		// above: of parallel answers for one slot, one write lands and the others are
+		// told the slot is taken, and an answer read before a swap or re-arm writes nothing.
+		$scored = $lapse ? 1 : self::update_slot(
 			$slot->id,
 			array(
 				'answered_at'   => $answered_at,
@@ -975,7 +1111,11 @@ class Nera_SAW_Run {
 				'outcome'       => $outcome,
 				'spins_awarded' => $awarded,
 			),
-			array( 'answered_at' => null )
+			array(
+				'answered_at' => null,
+				'question_id' => (int) $slot->question_id,
+				'deadline_at' => $slot->deadline_at,
+			)
 		);
 		if ( false === $scored ) {
 			global $wpdb;
@@ -1001,8 +1141,7 @@ class Nera_SAW_Run {
 		if ( $next ) {
 			// The next question's clock starts on the server, once the reveal of this
 			// one is over: nothing the client sends moves it (ADR 0041).
-			$config = json_decode( (string) $run->config_snapshot, true );
-			self::stamp_slot( $run, $next, is_array( $config ) ? $config : array(), self::ts( $answered_at ) + self::feedback_hold_seconds() );
+			self::stamp_slot( $run, $next, $config, self::ts( $answered_at ) + self::feedback_hold_seconds() );
 			$seconds_left = self::slot_seconds_left( $next );
 		} else {
 			// Score only — do NOT mint here. Minting is heavy (creates every earned
@@ -1027,6 +1166,8 @@ class Nera_SAW_Run {
 			'spins_so_far'   => (int) self::spins_so_far( $run_id ),
 			'spins_final'    => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
 			'ahead'          => self::ahead_content( $run_id, $next ),
+			// The new live question, when the one the browser holds was swapped.
+			'slots'          => ( $lapse && $lapse['swapped'] && $next ) ? array( self::slot_content( $next ) ) : null,
 			'result'         => array(
 				'slot_no'       => (int) $slot_no,
 				'correct'       => (bool) $correct,
@@ -1053,10 +1194,14 @@ class Nera_SAW_Run {
 	private static function answered_error( $run, $slot_no ) {
 		$run_id = (int) $run->id;
 		$slot   = self::get_slot( $run_id, $slot_no );
-		// The write matched no row yet the slot reads unanswered: nothing was scored,
-		// so the verdict and the correct option stay on the server.
-		if ( ! $slot || ! $slot->answered_at ) {
+		if ( ! $slot ) {
 			return self::answer_failed_error();
+		}
+		// The write matched no row yet the slot reads unanswered: a return to the
+		// lapsed question swapped or re-armed it after the answer was read. Nothing
+		// was scored, so the verdict stays on the server and the page gets the slot as it is now.
+		if ( ! $slot->answered_at ) {
+			return self::stale_question_error( $run );
 		}
 		$next = self::next_unanswered_slot( $run_id );
 		if ( $next ) {
@@ -1099,6 +1244,32 @@ class Nera_SAW_Run {
 	}
 
 	/**
+	 * The reply to an answer for a question the slot no longer holds: 409
+	 * saw_stale_question, nothing written, carrying the run as /resume reports it
+	 * (the live question's content and seconds left, what was scored) so the page
+	 * repaints from it. The run's own status is under run_status: status is the HTTP code.
+	 *
+	 * @param object $run Run row.
+	 * @return WP_Error
+	 */
+	private static function stale_question_error( $run ) {
+		$run    = self::get_run( (int) $run->id );
+		$config = json_decode( (string) $run->config_snapshot, true );
+		$config = is_array( $config ) ? $config : array();
+		$state  = self::state( $run ) + self::live_clock( $run, $config );
+
+		$state['timer_seconds'] = self::timer_for( $config );
+		$state['slots']         = self::bulk_slots_payload( $run );
+		$state['run_status']    = $state['status'];
+		$state['status']        = 409;
+		return new WP_Error(
+			'saw_stale_question',
+			__( 'This question was replaced. Here is the current one.', 'nera-strikeawin' ),
+			$state
+		);
+	}
+
+	/**
 	 * The reply to an answer that was not saved: generic and retryable, with no
 	 * slot data.
 	 *
@@ -1108,6 +1279,20 @@ class Nera_SAW_Run {
 		return new WP_Error(
 			'saw_answer_failed',
 			__( 'We could not save your answer. Please try again.', 'nera-strikeawin' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	/**
+	 * The error for a return to a lapsed question whose writes failed (rolled back
+	 * and logged): the run is left as it was, so the player can try again.
+	 *
+	 * @return WP_Error
+	 */
+	private static function resume_failed_error() {
+		return new WP_Error(
+			'saw_resume_failed',
+			__( 'We could not bring your run back. Please try again.', 'nera-strikeawin' ),
 			array( 'status' => 500 )
 		);
 	}
@@ -2099,21 +2284,28 @@ class Nera_SAW_Run {
 		 */
 		$closes = ! $force_resume && ! Nera_SAW_Mode::allows_resume();
 
-		// Resume off: a player who has stopped checking in is interrupted NOW, not when the
-		// run's own clock eventually runs out.
-		if ( $closes ) {
-			self::close_stale_interrupted();
-		}
+		$cutoff = self::ts( $now ) - Nera_SAW_Constants::LATENCY_GRACE_SECONDS;
+		$args   = array( gmdate( 'Y-m-d H:i:s', $cutoff ) );
 
 		/*
-		 * Runs that report a heartbeat are judged by it, not by `expires_at`
-		 * (ADR 0030). Under "let the player continue" they are either alive, held
-		 * for Resume, or held past the window - and only the last is the sweep's
-		 * business: it goes to an administrator, nothing is minted. A run with no
-		 * heartbeat at all predates the column and keeps the old rule below.
+		 * Under "let the player continue" only runs past their come-back limit are
+		 * selected, by the rule come_back_limit() applies: the first unanswered
+		 * slot's deadline plus the resume window must also have passed. A run with
+		 * no such deadline (no slot served, or none left unanswered) counts as past
+		 * through IFNULL rather than a placeholder date, because the window has no
+		 * upper bound and can put the cutoff before any placeholder. Selecting
+		 * every run past expires_at would let runs still waiting fill the batch on
+		 * every pass.
 		 */
+		$waiting = '';
 		if ( ! $closes && ! $force_resume ) {
-			self::expire_interrupted();
+			$waiting = "AND IFNULL(
+				 ( SELECT s.deadline_at FROM {$slots} s
+				   WHERE s.run_id = {$runs}.id AND s.answered_at IS NULL
+				   AND s.slot_no = ( SELECT MIN( s2.slot_no ) FROM {$slots} s2 WHERE s2.run_id = s.run_id AND s2.answered_at IS NULL ) ) < %s,
+				 1
+				 ) = 1";
+			$args[] = gmdate( 'Y-m-d H:i:s', $cutoff - Nera_SAW_Mode::resume_window_seconds() );
 		}
 
 		$ids = $wpdb->get_col(
@@ -2123,9 +2315,10 @@ class Nera_SAW_Run {
 				 AND end_reason <> 'errored'
 				 AND expires_at IS NOT NULL
 				 AND expires_at < %s
-				 " . ( ( $force_resume || $closes ) ? '' : 'AND last_seen_at IS NULL' ) . "
+				 {$waiting}
+				 ORDER BY expires_at ASC
 				 LIMIT 200",
-				gmdate( 'Y-m-d H:i:s', self::ts( $now ) - Nera_SAW_Constants::LATENCY_GRACE_SECONDS )
+				$args
 			)
 		);
 
@@ -2141,8 +2334,19 @@ class Nera_SAW_Run {
 				continue;
 			}
 
-			// Mark unanswered, past-deadline slots as timeouts. These runs went
-			// silent (no leave captured), so the run ends as 'expired' (ADR 0010).
+			// Under "let the player continue" a run past its own clock waits for the
+			// player until the come-back limit; past that it goes to an administrator
+			// and nothing is minted.
+			if ( ! $force_resume ) {
+				$row = self::get_run( (int) $rid );
+				if ( $row && self::past_come_back_limit( $row ) ) {
+					self::mark_interruption_expired( $row );
+				}
+				continue;
+			}
+
+			// Settling the previous policy's runs: unanswered slots are timeouts and
+			// the run ends as 'expired' (ADR 0010).
 			$wpdb->query(
 				$wpdb->prepare(
 					"UPDATE {$slots} SET answered_at = %s, is_correct = 0, outcome = 'timeout', spins_awarded = 0
@@ -2540,8 +2744,7 @@ class Nera_SAW_Run {
 		$now = current_time( 'mysql' );
 
 		$fields = array(
-			'expires_at'   => gmdate( 'Y-m-d H:i:s', self::ts( $now ) + self::run_window_seconds( $config, $slot_count ) ),
-			'last_seen_at' => $now,
+			'expires_at' => gmdate( 'Y-m-d H:i:s', self::ts( $now ) + self::run_window_seconds( $config, $slot_count ) ),
 		);
 
 		// insert_run() already stamps started_at. Only fill it if it is somehow
@@ -2556,108 +2759,63 @@ class Nera_SAW_Run {
 	}
 
 	/* ====================================================================
-	 * Interrupted runs — heartbeat, hold, resume (ADR 0030)
+	 * Interrupted runs: the question deadline is the only clock (ADR 0042)
+	 *
+	 * Nothing tells the server a player is still there, and nothing is frozen.
+	 * A player who comes back (Start on the active run, /resume, or a late
+	 * /answer) to a live question whose deadline has passed finds it scored as a
+	 * timeout, the question sent ahead swapped and the next one on a full timer.
 	 * ================================================================== */
 
 	/**
-	 * Record that the player's client is still there.
+	 * The latest moment a player may come back to a run, plus the latency grace.
 	 *
-	 * Called every few seconds by the quiz while a run is on screen, and once more
-	 * when the page is going away. That last ping is what fixes the moment of
-	 * interruption, which is what lets Resume give back exactly the time that was
-	 * left.
-	 *
-	 * A ping on a run already held does NOT quietly revive it: the client is told
-	 * so and must Resume, which is the one path that moves the clock.
-	 *
-	 * @param int $run_id  Run ID.
-	 * @param int $user_id Acting user.
-	 * @return array|WP_Error Keys: status, held, errored.
-	 */
-	public static function heartbeat( $run_id, $user_id ) {
-		$run = self::owned_run( $run_id, $user_id );
-		if ( is_wp_error( $run ) ) {
-			return $run;
-		}
-
-		if ( 'active' !== $run->status ) {
-			return array( 'status' => (string) $run->status, 'held' => false, 'errored' => false );
-		}
-
-		if ( 'errored' === (string) $run->end_reason ) {
-			return array( 'status' => 'active', 'held' => false, 'errored' => true );
-		}
-
-		if ( Nera_SAW_Mode::allows_resume() ) {
-			if ( self::interruption_expired( $run ) ) {
-				self::mark_interruption_expired( $run );
-				return array( 'status' => 'active', 'held' => false, 'errored' => true );
-			}
-			if ( self::pending_info( $run ) ) {
-				return array( 'status' => 'active', 'held' => true, 'errored' => false );
-			}
-		}
-
-		self::update_run( (int) $run_id, array( 'last_seen_at' => current_time( 'mysql' ) ) );
-
-		return array( 'status' => 'active', 'held' => false, 'errored' => false );
-	}
-
-	/**
-	 * Is this run held for Resume right now?
-	 *
-	 * Derived, never stored: a heartbeat older than the stale threshold, inside the
-	 * configured window. Nothing has to run for a run to become held, so there is
-	 * no sweep to fall behind — the same reason ADR 0020 gave a run its own clock.
+	 * Under "let the player continue": the later of the run's own clock and the
+	 * lapsed live question's deadline plus the resume window. Under "close the
+	 * run": the run's own clock alone, so a dropout shorter than that is played
+	 * through like any other return.
 	 *
 	 * @param object $run Run row.
-	 * @return array|null Keys: since (unix time of the last heartbeat), until. Null when not held.
+	 * @return float|null Unix time, or null when the run has no clock at all.
 	 */
-	public static function pending_info( $run ) {
-		if ( ! $run || 'active' !== $run->status || 'errored' === (string) $run->end_reason || empty( $run->last_seen_at ) ) {
-			return null;
+	private static function come_back_limit( $run ) {
+		$limit = $run->expires_at ? self::ts( $run->expires_at ) : 0;
+		if ( Nera_SAW_Mode::allows_resume() ) {
+			$first = self::next_unanswered_slot( (int) $run->id );
+			if ( $first && $first->deadline_at ) {
+				$limit = max( $limit, self::ts( $first->deadline_at ) + Nera_SAW_Mode::resume_window_seconds() );
+			}
 		}
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			return null;
-		}
-
-		$seen = self::ts( $run->last_seen_at );
-		$now  = self::ts( current_time( 'mysql' ) );
-
-		if ( ( $now - $seen ) <= Nera_SAW_Constants::heartbeat_stale_seconds() ) {
-			return null;
-		}
-
-		$until = $seen + Nera_SAW_Mode::resume_window_seconds();
-		if ( $now > $until ) {
-			return null;
-		}
-
-		return array(
-			'since' => $seen,
-			'until' => $until,
-		);
+		return $limit ? $limit + Nera_SAW_Constants::LATENCY_GRACE_SECONDS : null;
 	}
 
 	/**
-	 * Was this run held for Resume and then left past its window?
+	 * Has the player stayed away past the come-back limit?
 	 *
 	 * @param object $run Run row.
 	 * @return bool
 	 */
-	public static function interruption_expired( $run ) {
-		if ( ! $run || 'active' !== $run->status || 'errored' === (string) $run->end_reason || empty( $run->last_seen_at ) ) {
+	public static function past_come_back_limit( $run ) {
+		if ( ! $run || 'active' !== $run->status || 'errored' === (string) $run->end_reason ) {
 			return false;
 		}
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			return false;
-		}
-
-		return self::ts( current_time( 'mysql' ) ) > ( self::ts( $run->last_seen_at ) + Nera_SAW_Mode::resume_window_seconds() );
+		$limit = self::come_back_limit( $run );
+		return null !== $limit && self::ts( current_time( 'mysql' ) ) > $limit;
 	}
 
 	/**
-	 * Close a run that was held and never resumed, for an administrator.
+	 * Close a run past its come-back limit for an administrator, logged in the
+	 * words of the policy in force.
+	 *
+	 * @param object $run Run row.
+	 * @return object The run, refreshed.
+	 */
+	private static function close_past_limit( $run ) {
+		return Nera_SAW_Mode::allows_resume() ? self::mark_interruption_expired( $run ) : self::close_interrupted( $run );
+	}
+
+	/**
+	 * Close a run whose player did not come back in time, for an administrator.
 	 *
 	 * Same end state as the "close the run" policy: `errored`, nothing minted, and
 	 * Restore refunds the run.
@@ -2680,8 +2838,8 @@ class Nera_SAW_Run {
 			Nera_SAW_Log::error(
 				'run_interrupted',
 				sprintf(
-					/* translators: %d: minutes the run was held */
-					__( 'The run was interrupted and not resumed within %d minutes, so it was closed for review.', 'nera-strikeawin' ),
+					/* translators: %d: minutes the player had to come back */
+					__( 'The player did not come back within %d minutes of the question that ran out, so the run was closed for review.', 'nera-strikeawin' ),
 					(int) round( Nera_SAW_Mode::resume_window_seconds() / MINUTE_IN_SECONDS )
 				),
 				array(
@@ -2698,96 +2856,15 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * Close every held run whose window has run out.
-	 *
-	 * @param int $user_id Limit to one player (0 = everyone), for the lazy check on
-	 *                     a page load.
-	 * @return int Runs closed.
-	 */
-	public static function expire_interrupted( $user_id = 0 ) {
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			return 0;
-		}
-
-		global $wpdb;
-		$t   = Nera_SAW_Database::table( 'runs' );
-		$cut = gmdate( 'Y-m-d H:i:s', self::ts( current_time( 'mysql' ) ) - Nera_SAW_Mode::resume_window_seconds() );
-
-		$sql = "SELECT id FROM {$t}
-			WHERE status = 'active' AND end_reason <> 'errored'
-			AND last_seen_at IS NOT NULL AND last_seen_at < %s";
-		$arg = array( $cut );
-		if ( (int) $user_id > 0 ) {
-			$sql  .= ' AND user_id = %d';
-			$arg[] = (int) $user_id;
-		}
-		$sql .= ' LIMIT 200';
-
-		$closed = 0;
-		foreach ( (array) $wpdb->get_col( $wpdb->prepare( $sql, $arg ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-			$run = self::get_run( (int) $id );
-			if ( $run && self::interruption_expired( $run ) ) {
-				self::mark_interruption_expired( $run );
-				$closed++;
-			}
-		}
-
-		return $closed;
-	}
-
-	/**
-	 * Close every run that has stopped checking in, when the setting does not allow Resume.
-	 *
-	 * The same end state as before ("errored": nothing minted, an administrator can
-	 * Restore it) but reached as soon as the heartbeat goes stale, not when the run's own
-	 * clock runs out minutes later.
-	 *
-	 * @param int $user_id Limit to one player (0 = everyone), for the lazy check on a page load.
-	 * @return int Runs closed.
-	 */
-	public static function close_stale_interrupted( $user_id = 0 ) {
-		if ( Nera_SAW_Mode::allows_resume() ) {
-			return 0;
-		}
-
-		global $wpdb;
-		$t   = Nera_SAW_Database::table( 'runs' );
-		$cut = gmdate( 'Y-m-d H:i:s', self::ts( current_time( 'mysql' ) ) - Nera_SAW_Constants::heartbeat_stale_seconds() );
-
-		$sql = "SELECT id FROM {$t}
-			WHERE status = 'active' AND end_reason <> 'errored'
-			AND last_seen_at IS NOT NULL AND last_seen_at < %s";
-		$arg = array( $cut );
-		if ( (int) $user_id > 0 ) {
-			$sql  .= ' AND user_id = %d';
-			$arg[] = (int) $user_id;
-		}
-		$sql .= ' LIMIT 200';
-
-		$closed = 0;
-		foreach ( (array) $wpdb->get_col( $wpdb->prepare( $sql, $arg ) ) as $id ) { // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-			$run = self::get_run( (int) $id );
-			if ( $run ) {
-				self::close_interrupted( $run );
-				$closed++;
-			}
-		}
-
-		return $closed;
-	}
-
-	/**
 	 * Where a player stands with a competition's run: the one answer every screen asks.
 	 *
 	 *   none   no run in progress.
-	 *   live   a run is in progress and its player is checking in (possibly in another tab).
-	 *   held   interrupted and held for Resume (only when the setting allows Resume);
-	 *          `until` is the unix time the hold ends.
+	 *   live   a run is in progress (possibly in another tab).
 	 *   closed the newest run was closed after an interruption and waits for an
 	 *          administrator (it is not a run in progress: others may be played).
 	 *
-	 * Settles first: a stale run is closed or its hold expired right here, so the answer
-	 * never depends on the cron having fired.
+	 * Settles first: a run past its limit is closed right here, so the answer never
+	 * depends on the cron having fired.
 	 *
 	 * @param int $user_id        User ID.
 	 * @param int $competition_id Competition ID.
@@ -2799,15 +2876,12 @@ class Nera_SAW_Run {
 			return $none;
 		}
 
-		self::close_stale_interrupted( (int) $user_id );
-		self::expire_interrupted( (int) $user_id );
-
 		$active = self::active_run( (int) $competition_id, (int) $user_id );
-		if ( $active ) {
-			$info = self::pending_info( $active );
-			if ( $info ) {
-				return array( 'state' => 'held', 'run' => $active, 'until' => (int) $info['until'] );
-			}
+		if ( $active && self::past_come_back_limit( $active ) ) {
+			self::close_past_limit( $active );
+			$active = null;
+		}
+		if ( $active && 'active' === $active->status && 'errored' !== (string) $active->end_reason ) {
 			return array( 'state' => 'live', 'run' => $active, 'until' => 0 );
 		}
 
@@ -2842,7 +2916,7 @@ class Nera_SAW_Run {
 	 * @return bool
 	 */
 	public static function blocks_new_run( array $live ) {
-		return in_array( $live['state'], array( 'live', 'held' ), true );
+		return 'live' === $live['state'];
 	}
 
 	/**
@@ -2874,49 +2948,8 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * The player's runs currently held for Resume, newest first.
-	 *
-	 * Also closes any that have outlived the window, so the popup never offers a
-	 * run that can no longer be resumed.
-	 *
-	 * @param int $user_id User ID.
-	 * @return object[] Run rows, each with a `resume_until` unix time added.
-	 */
-	public static function pending_for_user( $user_id ) {
-		if ( (int) $user_id < 1 || ! Nera_SAW_Mode::allows_resume() ) {
-			return array();
-		}
-
-		self::expire_interrupted( (int) $user_id );
-
-		global $wpdb;
-		$t    = Nera_SAW_Database::table( 'runs' );
-		$rows = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT * FROM {$t} WHERE user_id = %d AND status = 'active' AND end_reason <> 'errored' AND last_seen_at IS NOT NULL ORDER BY id DESC LIMIT 20",
-				(int) $user_id
-			)
-		);
-
-		$out = array();
-		foreach ( (array) $rows as $row ) {
-			$info = self::pending_info( $row );
-			if ( $info ) {
-				$row->resume_until = $info['until'];
-				$out[]             = $row;
-			}
-		}
-
-		return $out;
-	}
-
-	/**
-	 * Resume a held run: the questions the player could read are swapped for
-	 * fresh ones, the live one on a full timer, and the run's own wall clock skips
-	 * the time spent away (see thaw()).
-	 *
-	 * Giving the old question its remaining time instead would let a player see a
-	 * question, leave, look the answer up and come back with the time intact.
+	 * Pick a run back up: what lapsed while the player was away is settled
+	 * (catch_up()), and the reply carries the live question and its seconds left.
 	 *
 	 * @param int $run_id  Run ID.
 	 * @param int $user_id Acting user.
@@ -2932,9 +2965,9 @@ class Nera_SAW_Run {
 			return self::state( $run ) + array( 'answered' => self::answered_slots( (int) $run->id ) );
 		}
 
-		if ( 'errored' === (string) $run->end_reason || self::interruption_expired( $run ) ) {
+		if ( 'errored' === (string) $run->end_reason || self::past_come_back_limit( $run ) ) {
 			if ( 'errored' !== (string) $run->end_reason ) {
-				self::mark_interruption_expired( $run );
+				self::close_past_limit( $run );
 			}
 			return new WP_Error(
 				'saw_interrupted',
@@ -2943,16 +2976,13 @@ class Nera_SAW_Run {
 			);
 		}
 
-		if ( self::pending_info( $run ) ) {
-			$run = self::thaw( $run );
-		} else {
-			self::update_run( (int) $run_id, array( 'last_seen_at' => current_time( 'mysql' ) ) );
-		}
-
 		// Included every time, not only for a fresh Start: a client that reached
 		// Resume via a full page reload (not just a tab switch) has no in-memory
 		// copy of the run's content left to fall back on.
-		$fresh_run = self::catch_up( self::get_run( (int) $run_id ) );
+		$fresh_run = self::catch_up( $run );
+		if ( is_wp_error( $fresh_run ) ) {
+			return $fresh_run;
+		}
 		if ( 'errored' === (string) $fresh_run->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
@@ -2970,26 +3000,37 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * Unfreeze a held run.
+	 * The player is back on a live question whose deadline has passed, with no
+	 * answer recorded.
 	 *
-	 * The player may have looked up the questions they could read while the run
-	 * was held, so the first two unanswered slots (the live one and the one sent
-	 * ahead: the only ones whose text can have reached the browser) get fresh
-	 * questions of the same level. A swapped live slot loses its clock and is
-	 * stamped again, with a full timer, when the reply is built. A live slot the
-	 * bank cannot swap keeps the seconds it had at the last heartbeat.
+	 * The first return in a run (resume_count 0) is a recovery, when the bank has an
+	 * unseen question left for the lapsed slot: nothing is scored,
+	 * the lapsed question and the one sent ahead are swapped for unseen questions of
+	 * the same level and reward, and the lapsed slot starts again on a full timer. A
+	 * later return scores the lapsed question as a timeout, swaps the question sent
+	 * ahead (its text was in the browser while the player was away) and arms it on a
+	 * full timer. A late answer never recovers: the player was there.
 	 *
-	 * @param object $run Run row (must be held).
-	 * @return object The run, refreshed.
+	 * A return is claimed on the run row (resume_count moves from the value read to
+	 * the next), so of parallel returns one writes and the others find the count
+	 * moved and write nothing. The lapsed slot is also guarded on its deadline, which
+	 * a late answer racing a recovery relies on. A write that fails rolls the whole
+	 * return back and reports `failed`, so the caller answers with an error instead
+	 * of the old questions.
+	 *
+	 * @param object $run    Run row.
+	 * @param int    $arm_ts When the next question's clock starts.
+	 * @param bool   $count  Whether this return counts on resume_count (a late
+	 *                       answer does not: the player never left).
+	 * @param array  $scored Extra fields for the lapsed slot's row.
+	 * @return array{claimed: bool, failed: bool, next: object|null, swapped: bool}
 	 */
-	private static function thaw( $run ) {
+	private static function return_to_lapsed( $run, $arm_ts, $count = true, array $scored = array() ) {
 		global $wpdb;
 		$runs   = Nera_SAW_Database::table( 'runs' );
 		$slots  = Nera_SAW_Database::table( 'run_slots' );
-		$now    = current_time( 'mysql' );
-		$now_ts = self::ts( $now );
-		$seen   = self::ts( $run->last_seen_at );
-		$held   = max( 0, $now_ts - $seen );
+		$out    = array( 'claimed' => false, 'failed' => false, 'next' => null, 'swapped' => false );
+		$now_ts = self::ts( current_time( 'mysql' ) );
 		$config = json_decode( (string) $run->config_snapshot, true );
 		$config = is_array( $config ) ? $config : array();
 		$lang   = isset( $config['language'] ) ? (string) $config['language'] : (string) $run->language;
@@ -3000,110 +3041,155 @@ class Nera_SAW_Run {
 				(int) $run->id
 			)
 		);
-
-		// The question that was on screen: served, unanswered. Its clock stopped at
-		// the last heartbeat.
-		$live      = ( $open && $open[0]->served_at && $open[0]->deadline_at ) ? $open[0] : null;
-		$remaining = 0;
-		if ( $live ) {
-			// A slot stamped for after the answer reveal can have its clock start after
-			// the last heartbeat, so deadline - seen may exceed one timer; one timer is
-			// the most a question ever has.
-			$remaining = min( self::timer_for( $config ), max( 0, self::ts( $live->deadline_at ) - $seen ) );
+		if ( ! $open ) {
+			return $out;
 		}
+		$lapsed = $open[0];
+		$ahead  = isset( $open[1] ) ? $open[1] : null;
 
-		// Drawn before the claim, so the transaction below holds its row lock only
-		// for the writes. A request that loses the claim drew for nothing and writes
-		// nothing.
-		$exclude = self::resume_exclude_ids( $run );
-		$swaps   = array();
-		$failed  = array();
-		foreach ( $open as $slot ) {
-			// Out of time before the hold: it is scored as timed out, not replaced.
-			if ( $live && (int) $slot->id === (int) $live->id && $remaining < 1 ) {
-				continue;
-			}
-			$pick = Nera_SAW_Question_Bank::draw_replacement( (string) $slot->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang );
-			if ( ! $pick ) {
-				$failed[] = (int) $slot->slot_no;
-				continue;
-			}
-			$exclude[] = (int) $pick['question_id'];
-			$swaps[]   = array(
-				'slot'     => $slot,
-				'new'      => (int) $pick['question_id'],
-				'was_seen' => (int) $pick['was_seen'],
-			);
+		// Read after the caller decided: a parallel return may have re-armed the slot since.
+		if ( ! $lapsed->deadline_at || self::ts( $lapsed->deadline_at ) + Nera_SAW_Constants::LATENCY_GRACE_SECONDS >= $now_ts ) {
+			return $out;
 		}
-		$live_swapped = false;
-		foreach ( $swaps as $swap ) {
-			if ( $live && (int) $swap['slot']->id === (int) $live->id ) {
-				$live_swapped = true;
-			}
-		}
-		$given = ( $live && ! $live_swapped ) ? (int) $remaining : 0;
+		$resumes = (int) $wpdb->get_var( $wpdb->prepare( "SELECT resume_count FROM {$runs} WHERE id = %d", (int) $run->id ) );
+		$recover = $count && 0 === $resumes;
 
-		$expires = '';
-		if ( $run->expires_at ) {
-			$expires = $wpdb->prepare( ', expires_at = %s', gmdate( 'Y-m-d H:i:s', self::ts( $run->expires_at ) + $held ) );
+		// Drawn before the claim, so the transaction holds its row locks only for the
+		// writes. A request that loses the claim drew for nothing and writes nothing.
+		$exclude   = self::resume_exclude_ids( $run );
+		$live_pick = $recover ? Nera_SAW_Question_Bank::draw_replacement( (string) $lapsed->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
+		if ( $live_pick ) {
+			$exclude[] = (int) $live_pick['question_id'];
+		} else {
+			// No unseen question left to recover with: re-arming the lapsed one would
+			// give its text, already read while away, a full timer. It is scored as a
+			// later lapse is, and the recovery is used up.
+			$recover = false;
 		}
+		$pick = $ahead ? Nera_SAW_Question_Bank::draw_replacement( (string) $ahead->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
 
-		// Two resumes of one held run can arrive together. Only the request whose
-		// UPDATE still finds the held heartbeat counts the resume, swaps the
-		// questions and moves the clock; its row lock holds the other requests back
-		// until the slots are written, so none of them can score the held question
-		// as timed out or serve the old text.
-		$wpdb->query( 'START TRANSACTION' );
-		$claimed = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$runs} SET last_seen_at = %s, resume_count = resume_count + 1, resumed_seconds = resumed_seconds + %d{$expires} WHERE id = %d AND last_seen_at = %s", // phpcs:ignore WordPress.DB.PreparedSQL
-				$now,
-				$given,
-				(int) $run->id,
-				(string) $run->last_seen_at
-			)
+		$ended_ts = min( self::ts( $lapsed->deadline_at ), $now_ts );
+		$guard    = array(
+			'answered_at' => null,
+			'deadline_at' => $lapsed->deadline_at,
 		);
-		$moved = 1 === (int) $claimed;
-		foreach ( $swaps as $swap ) {
-			if ( ! $moved ) {
-				break;
+		$wpdb->query( 'START TRANSACTION' );
+		$ok     = true;
+		$failed = false;
+		if ( $count && ( $recover || $ahead ) ) {
+			$claim  = $wpdb->query( $wpdb->prepare( "UPDATE {$runs} SET resume_count = resume_count + 1 WHERE id = %d AND resume_count = %d", (int) $run->id, $resumes ) );
+			$failed = false === $claim;
+			$ok     = 1 === (int) $claim;
+		}
+		if ( $ok ) {
+			if ( $recover ) {
+				$claimed = self::update_slot(
+					(int) $lapsed->id,
+					array(
+						'served_at'         => null,
+						'deadline_at'       => null,
+						'question_id'       => (int) $live_pick['question_id'],
+						'question_snapshot' => null,
+						'was_seen'          => (int) $live_pick['was_seen'],
+					),
+					$guard
+				);
+			} else {
+				$claimed = self::update_slot(
+					(int) $lapsed->id,
+					array_merge(
+						array(
+							'answered_at'   => gmdate( 'Y-m-d H:i:s', $ended_ts ),
+							'is_correct'    => 0,
+							'outcome'       => 'timeout',
+							'spins_awarded' => 0,
+						),
+						$scored
+					),
+					$guard
+				);
 			}
-			$moved = false !== self::update_slot(
-				(int) $swap['slot']->id,
+			$failed = false === $claimed;
+			$ok     = 1 === (int) $claimed;
+		}
+		if ( $ok && $pick ) {
+			$swap = self::update_slot(
+				(int) $ahead->id,
 				array(
-					'question_id'       => $swap['new'],
+					'question_id'       => (int) $pick['question_id'],
 					'question_snapshot' => null,
-					'was_seen'          => $swap['was_seen'],
+					'was_seen'          => (int) $pick['was_seen'],
 					'served_at'         => null,
 					'deadline_at'       => null,
 				),
 				array( 'answered_at' => null )
 			);
-		}
-		if ( $moved && $live && ! $live_swapped ) {
-			$moved = false !== $wpdb->update( $slots, array( 'deadline_at' => gmdate( 'Y-m-d H:i:s', $now_ts + $remaining ) ), array( 'id' => (int) $live->id ) );
-		}
-		$wpdb->query( $moved ? 'COMMIT' : 'ROLLBACK' );
-
-		if ( $moved && $swaps ) {
-			// The old questions' text reached the browser too.
-			$marked = array();
-			foreach ( $swaps as $swap ) {
-				$marked[] = (int) $swap['slot']->question_id;
-				$marked[] = $swap['new'];
+			$failed = false === $swap;
+			$ok     = ! $failed;
+			// Nothing matched: the question ahead stays as it was, logged as not swapped.
+			if ( 0 === $swap ) {
+				$pick = null;
 			}
-			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, $marked );
 		}
-
-		if ( $moved && class_exists( 'Nera_SAW_Log' ) ) {
-			$logged = array();
-			foreach ( $swaps as $swap ) {
-				$logged[] = array(
-					'slot_no' => (int) $swap['slot']->slot_no,
-					'old'     => (int) $swap['slot']->question_id,
-					'new'     => $swap['new'],
+		$db_error = (string) $wpdb->last_error;
+		$wpdb->query( $ok ? 'COMMIT' : 'ROLLBACK' );
+		if ( ! $ok ) {
+			if ( $failed ) {
+				$out['failed'] = true;
+				Nera_SAW_Log::error(
+					'resume_failed',
+					sprintf( 'Returning to the lapsed question %d failed: %s', (int) $lapsed->slot_no, $db_error ),
+					array(
+						'run_id'         => (int) $run->id,
+						'competition_id' => (int) $run->competition_id,
+						'tier_key'       => (string) $run->tier_key,
+						'user_id'        => (int) $run->user_id,
+						'slot_no'        => (int) $lapsed->slot_no,
+					)
 				);
 			}
+			return $out;
+		}
+
+		$out['claimed'] = true;
+		if ( ! $recover && ! $ahead ) {
+			return $out;
+		}
+
+		// The recovered slot is the live one again; otherwise the question ahead is next.
+		$next = self::get_slot( (int) $run->id, (int) ( $recover ? $lapsed->slot_no : $ahead->slot_no ) );
+		if ( $next && ! $next->answered_at ) {
+			self::stamp_slot( $run, $next, $config, $arm_ts );
+			$out['next'] = $next;
+		}
+		$out['swapped'] = (bool) $pick || (bool) $live_pick;
+
+		$swaps  = array();
+		$failed = array();
+		if ( $recover ) {
+			$swaps[] = array(
+				'slot_no' => (int) $lapsed->slot_no,
+				'old'     => (int) $lapsed->question_id,
+				'new'     => (int) $live_pick['question_id'],
+			);
+		}
+		if ( $ahead ) {
+			if ( $pick ) {
+				$swaps[] = array(
+					'slot_no' => (int) $ahead->slot_no,
+					'old'     => (int) $ahead->question_id,
+					'new'     => (int) $pick['question_id'],
+				);
+			} else {
+				$failed[] = (int) $ahead->slot_no;
+			}
+		}
+		if ( $swaps ) {
+			// The old questions' text reached the browser.
+			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, wp_list_pluck( $swaps, 'old' ) );
+		}
+
+		if ( class_exists( 'Nera_SAW_Log' ) ) {
 			Nera_SAW_Log::add(
 				'run_resume',
 				array(
@@ -3111,21 +3197,24 @@ class Nera_SAW_Run {
 					'competition_id' => (int) $run->competition_id,
 					'tier_key'       => (string) $run->tier_key,
 					'user_id'        => (int) $run->user_id,
-					'slot_no'        => $live ? (int) $live->slot_no : 0,
-					'message'        => sprintf( 'Interrupted run resumed after %d s held, %d questions swapped, %d s given back', $held, count( $swaps ), $given ),
+					'slot_no'        => (int) $lapsed->slot_no,
+					'message'        => $recover
+						? sprintf( 'Lapsed question %d recovered on a full timer, %d question(s) swapped', (int) $lapsed->slot_no, count( $swaps ) )
+						: sprintf( 'Lapsed question %d scored as timed out, %d question swapped', (int) $lapsed->slot_no, count( $swaps ) ),
 					'context'        => array(
-						'held_seconds'     => $held,
-						'restored_seconds' => $given,
+						'trigger'          => $count ? 'return' : 'late_answer',
+						'recovered'        => $recover,
+						'lapsed_slot'      => (int) $lapsed->slot_no,
+						'restored_seconds' => 0,
 						'swapped'          => count( $swaps ),
-						'swaps'            => $logged,
+						'swaps'            => $swaps,
 						'swap_failed'      => $failed,
 					),
 				)
 			);
 		}
 
-		$fresh = self::get_run( (int) $run->id );
-		return $fresh ? $fresh : $run;
+		return $out;
 	}
 
 	/**
@@ -3156,23 +3245,16 @@ class Nera_SAW_Run {
 	}
 
 	/**
-	 * Refuse to serve or score a run that is held or closed.
+	 * Refuse to serve or score a run that was closed after an interruption.
 	 *
 	 * @param object $run Run row.
 	 * @return WP_Error|null
 	 */
-	private static function guard_held( $run ) {
+	private static function guard_errored( $run ) {
 		if ( 'errored' === (string) $run->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
 				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
-				array( 'status' => 409 )
-			);
-		}
-		if ( self::pending_info( $run ) ) {
-			return new WP_Error(
-				'saw_pending',
-				__( 'Your run was interrupted. Resume to carry on.', 'nera-strikeawin' ),
 				array( 'status' => 409 )
 			);
 		}
@@ -3207,101 +3289,54 @@ class Nera_SAW_Run {
 		self::update_run(
 			(int) $run->id,
 			array(
-				'expires_at'   => gmdate( 'Y-m-d H:i:s', $expires ),
-				'last_seen_at' => current_time( 'mysql' ),
+				'expires_at' => gmdate( 'Y-m-d H:i:s', $expires ),
 			)
 		);
 	}
 
 	/**
-	 * Settle every slot whose window closed while nobody was watching.
+	 * Settle what lapsed while nobody was watching.
 	 *
-	 * Walks the unanswered slots in order, scoring each lapsed one as a timeout
-	 * Stops at
-	 * the first slot still inside its window: that is the live question.
+	 * Under either policy: a run past the come-back limit goes to an
+	 * administrator; a live question past its deadline goes through
+	 * return_to_lapsed(); a live question inside its deadline is left as it is.
+	 * A deliberate leave does not come through here: abandon() handles it.
 	 *
 	 * @param object $run Run row.
-	 * @return object The run, refreshed (its status may have changed).
+	 * @return object|WP_Error The run, refreshed (its status may have changed), or
+	 *                         an error when the return's writes failed.
 	 */
 	private static function catch_up( $run ) {
-		if ( ! $run || 'active' !== $run->status ) {
+		if ( ! $run || 'active' !== $run->status || 'errored' === (string) $run->end_reason ) {
 			return $run;
 		}
 
-		global $wpdb;
-		$t      = Nera_SAW_Database::table( 'run_slots' );
+		$first = self::next_unanswered_slot( (int) $run->id );
+		if ( ! $first ) {
+			return $run;
+		}
+
 		$now_ts = self::ts( current_time( 'mysql' ) );
 		$grace  = Nera_SAW_Constants::LATENCY_GRACE_SECONDS;
+		$lapsed = $first->deadline_at && ( self::ts( $first->deadline_at ) + $grace ) < $now_ts;
 
-		/*
-		 * A run held for Resume is frozen: nothing lapses while the player is
-		 * away, because the clock stopped at the last heartbeat (ADR 0030). One held
-		 * past its window is closed for an administrator instead.
-		 */
-		if ( self::interruption_expired( $run ) ) {
-			return self::mark_interruption_expired( $run );
+		if ( self::past_come_back_limit( $run ) ) {
+			return self::close_past_limit( $run );
 		}
-		if ( self::pending_info( $run ) ) {
-			return $run;
+		if ( ! $lapsed ) {
+			return $run; // The live question, still inside its deadline.
 		}
 
-		$pending = $wpdb->get_results(
-			$wpdb->prepare( "SELECT * FROM {$t} WHERE run_id = %d AND answered_at IS NULL ORDER BY slot_no ASC", (int) $run->id )
-		);
-		if ( ! $pending ) {
-			return $run;
-		}
-
+		// Report tells the two apart (ADR 0010): the run's own clock ran out, or the player left with time left.
 		$run_over = $run->expires_at && ( self::ts( $run->expires_at ) + $grace ) < $now_ts;
-		$changed  = false;
 
-		/*
-		 * Under the "close the run" policy an interruption is not something the
-		 * player plays through — it ends the run and an administrator decides what
-		 * to do with it. Detected here because this is the one place that knows a
-		 * question went by with nobody answering it.
-		 *
-		 * A deliberate leave does not come through here: abandon() handles the
-		 * confirm dialog, and confirming it is a choice under either policy.
-		 */
-		if ( ! Nera_SAW_Mode::allows_resume() ) {
-			$first   = $pending[0];
-			$missed  = $first->deadline_at && ( self::ts( $first->deadline_at ) + $grace ) < $now_ts;
-			if ( $missed || $run_over ) {
-				return self::close_interrupted( $run );
-			}
-			return $run; // Nothing lapsed — a reload inside the current question.
+		$back = self::return_to_lapsed( $run, $now_ts );
+		if ( $back['failed'] ) {
+			return self::resume_failed_error();
 		}
 
-		foreach ( $pending as $slot ) {
-			$lapsed = $slot->deadline_at && ( self::ts( $slot->deadline_at ) + $grace ) < $now_ts;
-
-			if ( ! $run_over && ! $lapsed ) {
-				break; // The live question. Everything after it is still to come.
-			}
-
-			$ended_ts = $slot->deadline_at ? self::ts( $slot->deadline_at ) : $now_ts;
-			self::update_slot(
-				$slot->id,
-				array(
-					'answered_at'   => gmdate( 'Y-m-d H:i:s', min( $ended_ts, $now_ts ) ),
-					'is_correct'    => 0,
-					'outcome'       => 'timeout',
-					'spins_awarded' => 0,
-				),
-				array( 'answered_at' => null )
-			);
-			$changed = true;
-		}
-
-		if ( ! $changed ) {
-			return $run;
-		}
-
-		// Everything settled? Then the run is finished, and how it finished is the
-		// difference the Report cares about (ADR 0010): a run whose wall clock ran
-		// out is `expired`; one whose last question simply lapsed is `abandoned`.
-		if ( ! self::next_unanswered_slot( (int) $run->id ) ) {
+		// The lapsed question was the last one: the run is finished (ADR 0010).
+		if ( $back['claimed'] && ! $back['next'] && ! self::next_unanswered_slot( (int) $run->id ) ) {
 			self::finalize( (int) $run->id, $run_over ? 'expired' : 'abandoned' );
 		}
 
