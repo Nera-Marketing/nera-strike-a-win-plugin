@@ -36,6 +36,7 @@ class Nera_SAW_Wallet {
 	 */
 	const SETTING_PER_TRANSACTION = 'wallet_topup_max_per_transaction';
 	const SETTING_PER_DAY         = 'wallet_topup_max_per_day';
+	const SETTING_PAGE_ENABLED    = 'wallet_page_enabled';
 
 	/**
 	 * Gateways whose title carries the theme's balance badge.
@@ -55,6 +56,12 @@ class Nera_SAW_Wallet {
 		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'limit_cart' ) );
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'limit_checkout' ), 20, 2 );
 		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'limit_rest' ), 10, 3 );
+
+		// 5. The wallet page and top-up switch. Woo Wallet adds its menu item at 10.
+		add_filter( 'woocommerce_account_menu_items', array( __CLASS__, 'drop_menu_item' ), 20 );
+		add_action( 'template_redirect', array( __CLASS__, 'leave_wallet_page' ), 5 );
+		add_filter( 'woo_wallet_is_enable_add', array( __CLASS__, 'top_up_allowed' ), 20 );
+		add_filter( 'woo_wallet_is_enable_top_up', array( __CLASS__, 'top_up_allowed' ), 20 );
 
 		// 3. The temporary-password notice.
 		add_action( 'password_reset', array( __CLASS__, 'clear_password_nag' ), 10, 1 );
@@ -222,6 +229,11 @@ class Nera_SAW_Wallet {
 	 * @return true|string True, or the message to show.
 	 */
 	public static function check( $user_id, $amount ) {
+		// Woo Wallet's form handler and its REST top-up never ask woo_wallet_is_enable_add.
+		if ( ! self::page_enabled() ) {
+			return __( 'Wallet top-ups are switched off.', 'nera-strikeawin' );
+		}
+
 		$amount  = round( (float) $amount, 2 );
 		$per_txn = self::max_per_transaction();
 		$per_day = self::max_per_day();
@@ -365,6 +377,52 @@ class Nera_SAW_Wallet {
 		}
 
 		return new WP_Error( 'saw_wallet_limit', wp_strip_all_tags( $verdict ), array( 'status' => 400 ) );
+	}
+
+	/* ---------------------------------------------------------------------
+	 * 5. The wallet page and top-up switch
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * Whether players see the wallet page and may top up. Wallet as a payment
+	 * method is set separately, under Checkout.
+	 *
+	 * @return bool
+	 */
+	public static function page_enabled() {
+		$s = Nera_SAW_Constants::settings();
+		return ! empty( $s[ self::SETTING_PAGE_ENABLED ] );
+	}
+
+	/**
+	 * @param array $items My account menu items.
+	 * @return array
+	 */
+	public static function drop_menu_item( $items ) {
+		if ( ! self::page_enabled() ) {
+			unset( $items['woo-wallet'] );
+		}
+		return $items;
+	}
+
+	/**
+	 * The wallet endpoint and everything under it (top-up, transfer,
+	 * transactions) sends the player to My account.
+	 */
+	public static function leave_wallet_page() {
+		if ( self::page_enabled() || ! function_exists( 'is_wc_endpoint_url' ) || ! is_wc_endpoint_url( 'woo-wallet' ) ) {
+			return;
+		}
+		wp_safe_redirect( wc_get_page_permalink( 'myaccount' ) );
+		exit;
+	}
+
+	/**
+	 * @param bool $enabled As judged so far.
+	 * @return bool
+	 */
+	public static function top_up_allowed( $enabled ) {
+		return self::page_enabled() ? $enabled : false;
 	}
 
 	/* ---------------------------------------------------------------------

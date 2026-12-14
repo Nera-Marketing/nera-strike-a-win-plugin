@@ -108,6 +108,7 @@ class Nera_SAW_Settings_Admin {
 
 		// Wallet top-up limits: money, never negative, 0 = no limit.
 		$wallet_per_txn = isset( $_POST['wallet_topup_max_per_transaction'] ) ? max( 0, round( (float) wp_unslash( $_POST['wallet_topup_max_per_transaction'] ), 2 ) ) : 100;
+		$wallet_page    = ! empty( $_POST['wallet_page_enabled'] );
 		$wallet_per_day = isset( $_POST['wallet_topup_max_per_day'] ) ? max( 0, round( (float) wp_unslash( $_POST['wallet_topup_max_per_day'] ), 2 ) ) : 250;
 
 		// Checkout: the ticked payment methods (Wallet if none is), and the coupon prompt.
@@ -182,6 +183,7 @@ class Nera_SAW_Settings_Admin {
 				'brand_name'                       => $brand_name,
 				'wallet_topup_max_per_transaction' => $wallet_per_txn,
 				'wallet_topup_max_per_day'         => $wallet_per_day,
+				'wallet_page_enabled'              => $wallet_page,
 				'checkout_gateways'                => $checkout_gateways,
 				'checkout_show_coupon'             => $checkout_coupon,
 				'checkout_show_country'            => $checkout_country,
@@ -469,7 +471,14 @@ class Nera_SAW_Settings_Admin {
 		// --- Wallet top-up limits card -------------------------------------
 		$wallet_symbol = function_exists( 'get_woocommerce_currency_symbol' ) ? html_entity_decode( get_woocommerce_currency_symbol(), ENT_QUOTES, 'UTF-8' ) : '';
 		echo '<div class="saw-card">';
-		echo '<h2 class="saw-card__head">' . esc_html__( 'Wallet top-up limits', 'nera-strikeawin' ) . '</h2>';
+		echo '<h2 class="saw-card__head">' . esc_html__( 'Wallet', 'nera-strikeawin' ) . '</h2>';
+		printf(
+			'<label class="saw-field saw-field--check"><input type="checkbox" name="wallet_page_enabled" value="1"%1$s> <span>%2$s</span></label>',
+			checked( Nera_SAW_Wallet::page_enabled(), true, false ),
+			esc_html__( 'Show the wallet page and top-up', 'nera-strikeawin' )
+		);
+		echo '<p class="saw-muted">' . esc_html__( 'Off: My account has no Wallet row, the wallet page sends players to My account, and no top-up can start. Wallet stays a payment method while it is ticked under Checkout, with the balance players already have.', 'nera-strikeawin' ) . '</p>';
+		echo '<h3>' . esc_html__( 'Top-up limits', 'nera-strikeawin' ) . '</h3>';
 		echo '<p class="saw-muted">' . esc_html__( 'The most a player may add to their wallet. Checked on every way of topping up (the form, the cart and checkout, and the REST route); credits an administrator adds by hand are not top-ups and are not limited. A day is the calendar day in the site\'s timezone, and counts top-ups that have been paid. 0 means no limit. These two figures are provisional until the client confirms them.', 'nera-strikeawin' ) . '</p>';
 		echo '<div class="saw-field-row">';
 		printf(

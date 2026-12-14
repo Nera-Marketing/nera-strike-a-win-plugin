@@ -200,6 +200,8 @@ class Nera_SAW_Constants {
 			// confirms them; 0 means no limit.
 			'wallet_topup_max_per_transaction' => 100,
 			'wallet_topup_max_per_day'         => 250,
+			// Wallet page and top-ups (Nera_SAW_Wallet::page_enabled()). Wallet as a payment method is checkout_gateways.
+			'wallet_page_enabled'              => true,
 			// Checkout (Nera_SAW_Checkout): which payment methods show -- Wallet only until a
 			// provider is agreed -- and whether the coupon prompt does.
 			'checkout_gateways'                => array( 'wallet' ),
