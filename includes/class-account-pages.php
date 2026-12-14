@@ -119,7 +119,7 @@ class Nera_SAW_Account_Pages {
 		foreach ( $items as $key => $label ) {
 			$new[ $key ] = $label;
 			if ( 'orders' === $key ) {
-				$new[ self::RUNS_TICKETS ]     = __( 'My runs & tickets', 'nera-strikeawin' );
+				$new[ self::RUNS_TICKETS ]     = __( 'My tickets', 'nera-strikeawin' );
 				$new[ self::DRAW_RESULTS ]     = __( 'Draw results', 'nera-strikeawin' );
 				$new[ self::RESPONSIBLE_PLAY ] = __( 'Responsible play', 'nera-strikeawin' );
 			}
@@ -128,7 +128,7 @@ class Nera_SAW_Account_Pages {
 		// 'orders' missing entirely (e.g. filtered out upstream) — append
 		// rather than silently dropping the three rows.
 		if ( ! isset( $new[ self::RUNS_TICKETS ] ) ) {
-			$new[ self::RUNS_TICKETS ]     = __( 'My runs & tickets', 'nera-strikeawin' );
+			$new[ self::RUNS_TICKETS ]     = __( 'My tickets', 'nera-strikeawin' );
 			$new[ self::DRAW_RESULTS ]     = __( 'Draw results', 'nera-strikeawin' );
 			$new[ self::RESPONSIBLE_PLAY ] = __( 'Responsible play', 'nera-strikeawin' );
 		}
@@ -346,7 +346,7 @@ class Nera_SAW_Account_Pages {
 		$from = ( $page - 1 ) * self::RUNS_PER_PAGE + 1;
 		$to   = min( $total, $page * self::RUNS_PER_PAGE );
 		?>
-		<nav class="saw-runs-pager" aria-label="<?php esc_attr_e( 'Completed runs pages', 'nera-strikeawin' ); ?>">
+		<nav class="saw-runs-pager" aria-label="<?php esc_attr_e( 'Completed quizzes pages', 'nera-strikeawin' ); ?>">
 			<?php if ( $page > 1 ) : ?>
 				<a class="saw-runs-pager__btn" href="<?php echo esc_url( $link( $page - 1 ) ); ?>" data-saw-page="<?php echo (int) ( $page - 1 ); ?>" rel="prev"><?php esc_html_e( 'Previous', 'nera-strikeawin' ); ?></a>
 			<?php else : ?>
@@ -405,7 +405,7 @@ class Nera_SAW_Account_Pages {
 		// someone else's.
 		$rows = Nera_SAW_Run::runs_for_user( get_current_user_id(), $competition_id, self::RUNS_PER_PAGE, array( $competition_id => $page ) );
 		if ( empty( $rows ) ) {
-			return new WP_Error( 'saw_no_runs', __( 'No runs found.', 'nera-strikeawin' ), array( 'status' => 404 ) );
+			return new WP_Error( 'saw_no_runs', __( 'No quizzes found.', 'nera-strikeawin' ), array( 'status' => 404 ) );
 		}
 		$entry = $rows[0];
 

@@ -72,7 +72,7 @@ $saw_pp = (int) Nera_SAW_Standalone_Pages::page_id( Nera_SAW_Standalone_Basket::
 					$saw_tier ? $saw_tier['multiplier'] : 1,
 					sprintf(
 						/* translators: %s: number of runs */
-						_n( '%s run', '%s runs', $saw_qty, 'nera-strikeawin' ),
+						_n( '%s quiz', '%s quizzes', $saw_qty, 'nera-strikeawin' ),
 						number_format_i18n( $saw_qty )
 					)
 				)
@@ -111,7 +111,7 @@ $saw_pp = (int) Nera_SAW_Standalone_Pages::page_id( Nera_SAW_Standalone_Basket::
 
 		if ( $saw_tier ) {
 			$saw_facts[] = array(
-				'label' => __( 'Most this run', 'nera-strikeawin' ),
+				'label' => __( 'Most this quiz', 'nera-strikeawin' ),
 				'value' => sprintf(
 					/* translators: %s: tickets */
 					_n( '%s ticket', '%s tickets', $saw_tier['perfect_run'] * $saw_qty, 'nera-strikeawin' ),

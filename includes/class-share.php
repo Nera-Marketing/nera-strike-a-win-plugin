@@ -188,15 +188,15 @@ class Nera_SAW_Share {
 		$run = $wpdb->get_row( $wpdb->prepare( "SELECT id, user_id, competition_id, status, correct_count, spins_confirmed FROM {$runs} WHERE id = %d", $run_id ) );
 
 		if ( ! $run ) {
-			return new WP_Error( 'saw_share_no_run', __( 'Run not found.', 'nera-strikeawin' ), array( 'status' => 404 ) );
+			return new WP_Error( 'saw_share_no_run', __( 'Quiz not found.', 'nera-strikeawin' ), array( 'status' => 404 ) );
 		}
 		// Ownership before anything else, so another user learns nothing about the run.
 		if ( (int) $run->user_id !== (int) $user_id ) {
-			return new WP_Error( 'saw_share_forbidden', __( 'This is not your run.', 'nera-strikeawin' ), array( 'status' => 403 ) );
+			return new WP_Error( 'saw_share_forbidden', __( 'This is not your quiz.', 'nera-strikeawin' ), array( 'status' => 403 ) );
 		}
 		// Finalized covers runs that ended early (left or timed out): their result is fixed too.
 		if ( 'finalized' !== $run->status ) {
-			return new WP_Error( 'saw_share_unfinished', __( 'Only a finished run can be shared.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+			return new WP_Error( 'saw_share_unfinished', __( 'Only a finished quiz can be shared.', 'nera-strikeawin' ), array( 'status' => 409 ) );
 		}
 		$competition_id = (int) $run->competition_id;
 		if ( self::is_drawn( $competition_id ) ) {

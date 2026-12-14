@@ -41,7 +41,7 @@ $saw_competition_ids = array_unique(
 if ( empty( $saw_competition_ids ) ) {
 	?>
 	<p class="saw-runs-empty">
-		<?php esc_html_e( 'Your runs, tickets and draw results will appear here.', 'nera-strikeawin' ); ?>
+		<?php esc_html_e( 'Your quizzes, tickets and draw results will appear here.', 'nera-strikeawin' ); ?>
 	</p>
 	<?php
 	return;
@@ -113,7 +113,7 @@ if ( empty( $saw_competition_ids ) ) {
 
 			<?php if ( ! empty( $saw_entry['in_progress'] ) ) : ?>
 				<div class="saw-runs-tickets__group saw-runs-tickets__group--progress">
-					<p class="saw-runs-tickets__group-label"><?php esc_html_e( 'Runs in progress', 'nera-strikeawin' ); ?></p>
+					<p class="saw-runs-tickets__group-label"><?php esc_html_e( 'Quizzes in progress', 'nera-strikeawin' ); ?></p>
 					<?php foreach ( $saw_entry['in_progress'] as $saw_run ) : ?>
 						<div class="saw-runs-tickets__row">
 							<span><?php echo esc_html( $saw_tier_label( $saw_run['tier_key'] ) ); ?></span>
@@ -144,9 +144,9 @@ if ( empty( $saw_competition_ids ) ) {
 									sprintf(
 										1 === (int) $saw_count
 											/* translators: 1: runs remaining (one), 2: tier label */
-											? __( '%d run left on %s', 'nera-strikeawin' )
+											? __( '%d quiz left on %s', 'nera-strikeawin' )
 											/* translators: 1: runs remaining, 2: tier label */
-											: __( '%d runs left on %s', 'nera-strikeawin' ),
+											: __( '%d quizzes left on %s', 'nera-strikeawin' ),
 										(int) $saw_count,
 										$saw_tier_label( $saw_tier_key )
 									)

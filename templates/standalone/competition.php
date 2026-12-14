@@ -184,7 +184,7 @@ if ( is_user_logged_in() ) {
 		};
 		$saw_runs_text = static function ( $n ) {
 			// Two whole strings, not _n(): the Russian wording is one phrase for every count.
-			return sprintf( 1 === (int) $n ? __( '%d run', 'nera-strikeawin' ) : __( '%d runs', 'nera-strikeawin' ), (int) $n );
+			return sprintf( 1 === (int) $n ? __( '%d quiz', 'nera-strikeawin' ) : __( '%d quizzes', 'nera-strikeawin' ), (int) $n );
 		};
 		$saw_first_tier = ! empty( $saw_spec['tiers'] ) ? $saw_spec['tiers'][0] : array( 'price' => 0 );
 		?>
@@ -192,8 +192,8 @@ if ( is_user_logged_in() ) {
 			data-saw-buy
 			data-money="<?php echo esc_attr( wp_json_encode( $saw_money_cfg ) ); ?>"
 			data-enter-format="<?php echo esc_attr__( 'Enter for %1$s (%2$s)', 'nera-strikeawin' ); ?>"
-			data-run-one="<?php echo esc_attr__( '%d run', 'nera-strikeawin' ); ?>"
-			data-run-many="<?php echo esc_attr__( '%d runs', 'nera-strikeawin' ); ?>"
+			data-run-one="<?php echo esc_attr__( '%d quiz', 'nera-strikeawin' ); ?>"
+			data-run-many="<?php echo esc_attr__( '%d quizzes', 'nera-strikeawin' ); ?>"
 			data-closed-label="<?php echo esc_attr__( 'This competition has closed.', 'nera-strikeawin' ); ?>">
 			<input type="hidden" name="add-to-cart" value="<?php echo esc_attr( $saw_spec['id'] ); ?>">
 			<?php
@@ -257,7 +257,7 @@ if ( is_user_logged_in() ) {
 									echo esc_html(
 										sprintf(
 											/* translators: %s: tickets */
-											_n( 'Perfect run: %s ticket', 'Perfect run: %s tickets', $saw_tier['perfect_run'], 'nera-strikeawin' ),
+											_n( 'Perfect score: %s ticket', 'Perfect score: %s tickets', $saw_tier['perfect_run'], 'nera-strikeawin' ),
 											number_format_i18n( $saw_tier['perfect_run'] )
 										)
 									);
@@ -289,10 +289,10 @@ if ( is_user_logged_in() ) {
 				$saw_first_max = $saw_stock['total'] > 0 ? max( 1, min( 99, intdiv( (int) $saw_stock['remaining'], max( 1, (int) ( $saw_spec['tiers'][0]['perfect_run'] ?? 1 ) ) ) ) ) : 99;
 				?>
 				<div class="saw-stepper" data-saw-stepper>
-					<button type="button" class="saw-stepper__btn" data-saw-step="-1" hidden aria-controls="saw-qty-input" aria-label="<?php esc_attr_e( 'Fewer runs', 'nera-strikeawin' ); ?>">&minus;</button>
+					<button type="button" class="saw-stepper__btn" data-saw-step="-1" hidden aria-controls="saw-qty-input" aria-label="<?php esc_attr_e( 'Fewer quizzes', 'nera-strikeawin' ); ?>">&minus;</button>
 					<input id="saw-qty-input" class="saw-qty__input" type="number" name="quantity"
 						value="1" min="1" max="<?php echo esc_attr( $saw_first_max ); ?>" step="1" inputmode="numeric">
-					<button type="button" class="saw-stepper__btn" data-saw-step="1" hidden aria-controls="saw-qty-input" aria-label="<?php esc_attr_e( 'More runs', 'nera-strikeawin' ); ?>">+</button>
+					<button type="button" class="saw-stepper__btn" data-saw-step="1" hidden aria-controls="saw-qty-input" aria-label="<?php esc_attr_e( 'More quizzes', 'nera-strikeawin' ); ?>">+</button>
 				</div>
 			</div>
 

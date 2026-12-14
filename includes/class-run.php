@@ -46,7 +46,7 @@ class Nera_SAW_Run {
 		// same run back instead of an error.
 		$lock = self::start_lock_name( (int) $user_id, (int) $competition_id );
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, %d )', $lock, 10 ) ) ) {
-			return new WP_Error( 'saw_start_busy', __( 'Your run is still starting. Please try again.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+			return new WP_Error( 'saw_start_busy', __( 'Your quiz is still starting. Please try again.', 'nera-strikeawin' ), array( 'status' => 409 ) );
 		}
 		try {
 			return self::start_locked( $competition_id, $tier_key, $user_id, $language, (bool) $resume );
@@ -108,7 +108,7 @@ class Nera_SAW_Run {
 		// Consume one run from the balance (FIFO, attributed to the granting order).
 		$grant = Nera_SAW_Run_Grants::consume_fifo( $user_id, $competition_id, $tier_key );
 		if ( ! $grant ) {
-			return new WP_Error( 'saw_no_runs', __( 'You have no runs left for this tier. Buy an entry to play.', 'nera-strikeawin' ), array( 'status' => 402 ) );
+			return new WP_Error( 'saw_no_runs', __( 'You have no quizzes left for this tier. Buy an entry to play.', 'nera-strikeawin' ), array( 'status' => 402 ) );
 		}
 
 		// Always draw from the competition's live config so admin distribution
@@ -330,7 +330,7 @@ class Nera_SAW_Run {
 	private static function ended_run_state( $competition_id, $tier_key, $user_id ) {
 		$run = self::latest_run( $competition_id, $tier_key, $user_id );
 		if ( ! $run ) {
-			return new WP_Error( 'saw_nothing_to_resume', __( 'There is no run to continue.', 'nera-strikeawin' ), array( 'status' => 409 ) );
+			return new WP_Error( 'saw_nothing_to_resume', __( 'There is no quiz to continue.', 'nera-strikeawin' ), array( 'status' => 409 ) );
 		}
 		if ( 'finalized' === $run->status ) {
 			return self::state( $run );
@@ -339,7 +339,7 @@ class Nera_SAW_Run {
 		// come-back limit): it waits for an administrator.
 		return new WP_Error(
 			'saw_interrupted',
-			__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+			__( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 			array( 'status' => 409 )
 		);
 	}
@@ -377,7 +377,7 @@ class Nera_SAW_Run {
 		if ( 'errored' === (string) $active->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
-				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				__( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 				array( 'status' => 409 )
 			);
 		}
@@ -1286,7 +1286,7 @@ class Nera_SAW_Run {
 	private static function resume_failed_error() {
 		return new WP_Error(
 			'saw_resume_failed',
-			__( 'We could not bring your run back. Please try again.', 'nera-strikeawin' ),
+			__( 'We could not bring your quiz back. Please try again.', 'nera-strikeawin' ),
 			array( 'status' => 500 )
 		);
 	}
@@ -1533,7 +1533,7 @@ class Nera_SAW_Run {
 			return $run;
 		}
 		if ( 'finalized' !== $run->status ) {
-			return new WP_Error( 'saw_not_finalized', __( 'This run is not finished yet.', 'nera-strikeawin' ), array( 'status' => 400 ) );
+			return new WP_Error( 'saw_not_finalized', __( 'This quiz is not finished yet.', 'nera-strikeawin' ), array( 'status' => 400 ) );
 		}
 
 		$numbers  = self::mint_tickets_for_run( (int) $run_id );
@@ -1853,7 +1853,7 @@ class Nera_SAW_Run {
 	public static function restore( $run_id ) {
 		$run = self::get( $run_id );
 		if ( ! $run ) {
-			return new WP_Error( 'saw_no_run', __( 'Run not found.', 'nera-strikeawin' ) );
+			return new WP_Error( 'saw_no_run', __( 'Quiz not found.', 'nera-strikeawin' ) );
 		}
 		if ( 'active' !== $run->status || 'errored' !== (string) $run->end_reason ) {
 			return new WP_Error( 'saw_not_restorable', __( 'Only an errored (stuck) run can be restored.', 'nera-strikeawin' ), array( 'status' => 400 ) );
@@ -2568,10 +2568,10 @@ class Nera_SAW_Run {
 	private static function owned_run( $run_id, $user_id ) {
 		$run = self::get( $run_id );
 		if ( ! $run ) {
-			return new WP_Error( 'saw_no_run', __( 'Run not found.', 'nera-strikeawin' ) );
+			return new WP_Error( 'saw_no_run', __( 'Quiz not found.', 'nera-strikeawin' ) );
 		}
 		if ( (int) $run->user_id !== (int) $user_id ) {
-			return new WP_Error( 'saw_forbidden', __( 'Not your run.', 'nera-strikeawin' ), array( 'status' => 403 ) );
+			return new WP_Error( 'saw_forbidden', __( 'Not your quiz.', 'nera-strikeawin' ), array( 'status' => 403 ) );
 		}
 		return $run;
 	}
@@ -2965,7 +2965,7 @@ class Nera_SAW_Run {
 			}
 			return new WP_Error(
 				'saw_interrupted',
-				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				__( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 				array( 'status' => 409 )
 			);
 		}
@@ -2980,7 +2980,7 @@ class Nera_SAW_Run {
 		if ( 'errored' === (string) $fresh_run->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
-				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				__( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 				array( 'status' => 409 )
 			);
 		}
@@ -3212,7 +3212,7 @@ class Nera_SAW_Run {
 		if ( 'errored' === (string) $run->end_reason ) {
 			return new WP_Error(
 				'saw_interrupted',
-				__( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				__( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 				array( 'status' => 409 )
 			);
 		}

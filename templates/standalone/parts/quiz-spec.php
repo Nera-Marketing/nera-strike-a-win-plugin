@@ -85,7 +85,7 @@ $saw_qs_quiz = $saw_spec['quiz'];
 						echo esc_html(
 							sprintf(
 								/* translators: %s: tier name */
-								__( 'Perfect run, %s', 'nera-strikeawin' ),
+								__( 'Perfect score, %s', 'nera-strikeawin' ),
 								$saw_qs_tier['label']
 							)
 						);

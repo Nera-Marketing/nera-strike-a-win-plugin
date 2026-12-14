@@ -123,7 +123,7 @@ Nera_SAW_Router::part(
 				echo wp_kses_post(
 					sprintf(
 						/* translators: %s: login URL */
-						__( 'Please <a href="%s">log in</a> to use your runs and earn tickets.', 'nera-strikeawin' ),
+						__( 'Please <a href="%s">log in</a> to use your quizzes and earn tickets.', 'nera-strikeawin' ),
 						esc_url( $saw_login_url )
 					)
 				);
@@ -185,7 +185,7 @@ Nera_SAW_Router::part(
 									echo esc_html(
 										$saw_runs > 0
 											? Nera_SAW_Frontend::runs_label( $saw_runs )
-											: __( 'No runs to play', 'nera-strikeawin' )
+											: __( 'No quizzes to play', 'nera-strikeawin' )
 									);
 									?>
 								</span>
@@ -194,7 +194,7 @@ Nera_SAW_Router::part(
 									echo esc_html(
 										sprintf(
 											/* translators: %s: tickets */
-											_n( 'Perfect run: %s ticket', 'Perfect run: %s tickets', $saw_tier['perfect_run'], 'nera-strikeawin' ),
+											_n( 'Perfect score: %s ticket', 'Perfect score: %s tickets', $saw_tier['perfect_run'], 'nera-strikeawin' ),
 											number_format_i18n( $saw_tier['perfect_run'] )
 										)
 									);
@@ -228,7 +228,7 @@ Nera_SAW_Router::part(
 								// primary one and buying drops to the outlined, secondary style.
 								?>
 								<a class="saw-cta<?php echo $saw_has_runs ? ' saw-cta--ghost' : ''; ?>" href="<?php echo esc_url( $saw_buy_url ); ?>">
-									<?php esc_html_e( 'Buy a run', 'nera-strikeawin' ); ?>
+									<?php esc_html_e( 'Buy a quiz', 'nera-strikeawin' ); ?>
 								</a>
 							<?php else : ?>
 								<span class="saw-cta saw-cta--disabled"><?php esc_html_e( 'Unavailable', 'nera-strikeawin' ); ?></span>
@@ -244,7 +244,7 @@ Nera_SAW_Router::part(
 					echo wp_kses_post(
 						sprintf(
 							/* translators: %s: competition page URL */
-							__( 'No runs left for this competition. <a href="%s">Buy an entry</a> to play.', 'nera-strikeawin' ),
+							__( 'No quizzes left for this competition. <a href="%s">Buy an entry</a> to play.', 'nera-strikeawin' ),
 							esc_url( get_permalink( $saw_competition_id ) )
 						)
 					);

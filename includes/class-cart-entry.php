@@ -101,7 +101,7 @@ class Nera_SAW_Cart_Entry {
 
 		if ( ! self::pool_has_room( $product_id, $config, $tier_key, (int) $quantity ) ) {
 			wc_add_notice(
-				__( 'Sorry, this competition does not have enough tickets left to cover that many runs at this tier. Try a smaller quantity, another tier, or check back once the draw refreshes.', 'nera-strikeawin' ),
+				__( 'Sorry, this competition does not have enough tickets left to cover that many quizzes at this tier. Try a smaller quantity, another tier, or check back once the draw refreshes.', 'nera-strikeawin' ),
 				'error'
 			);
 			return false;
@@ -157,7 +157,7 @@ class Nera_SAW_Cart_Entry {
 			wc_add_notice(
 				sprintf(
 					/* translators: %s: competition name */
-					__( 'Sorry, %s no longer has enough tickets left for the runs in your basket. Please lower the quantity or remove it to continue.', 'nera-strikeawin' ),
+					__( 'Sorry, %s no longer has enough tickets left for the quizzes in your basket. Please lower the quantity or remove it to continue.', 'nera-strikeawin' ),
 					esc_html( $name )
 				),
 				'error'
@@ -353,7 +353,7 @@ class Nera_SAW_Cart_Entry {
 
 		return sprintf(
 			/* translators: 1: tier label, 2: formatted price. Result e.g. "Gold - £5.00 / run". */
-			__( '%1$s to %2$s / run', 'nera-strikeawin' ),
+			__( '%1$s to %2$s / quiz', 'nera-strikeawin' ),
 			Nera_SAW_I18n::t( (string) $tier['label'] ),
 			$price_text
 		);
@@ -371,7 +371,7 @@ class Nera_SAW_Cart_Entry {
 			? wc_price( $price )
 			: esc_html( number_format_i18n( $price, 2 ) );
 
-		return esc_html( Nera_SAW_I18n::t( (string) $tier['label'] ) ) . ' - ' . $price_html . esc_html__( ' / run', 'nera-strikeawin' );
+		return esc_html( Nera_SAW_I18n::t( (string) $tier['label'] ) ) . ' - ' . $price_html . esc_html__( ' / quiz', 'nera-strikeawin' );
 	}
 
 	/**
@@ -485,7 +485,7 @@ class Nera_SAW_Cart_Entry {
 			: esc_html( number_format_i18n( $price, 2 ) );
 
 		return '<span class="saw-order-tier-badge__label">' . $label . '</span>'
-			. '<span class="saw-order-tier-badge__price">' . wp_kses_post( $price_html ) . esc_html__( ' / run', 'nera-strikeawin' ) . '</span>';
+			. '<span class="saw-order-tier-badge__price">' . wp_kses_post( $price_html ) . esc_html__( ' / quiz', 'nera-strikeawin' ) . '</span>';
 	}
 
 	/**
@@ -559,13 +559,13 @@ class Nera_SAW_Cart_Entry {
 		$remaining   = (int) $stats['remaining'];
 
 		$html  = '<dl class="saw-order-runs">';
-		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Runs purchased', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $total ) . '</dd></div>';
-		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Runs in progress', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $in_progress ) . '</dd></div>';
+		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Quizzes purchased', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $total ) . '</dd></div>';
+		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Quizzes in progress', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $in_progress ) . '</dd></div>';
 		if ( ! empty( $stats['interrupted'] ) ) {
-			$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Runs interrupted', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) (int) $stats['interrupted'] ) . '</dd></div>';
+			$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Quizzes interrupted', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) (int) $stats['interrupted'] ) . '</dd></div>';
 		}
-		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Runs completed', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $completed ) . '</dd></div>';
-		$html .= '<div class="saw-order-runs__stat saw-order-runs__stat--remaining"><dt>' . esc_html__( 'Runs remaining', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $remaining ) . '</dd></div>';
+		$html .= '<div class="saw-order-runs__stat"><dt>' . esc_html__( 'Quizzes completed', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $completed ) . '</dd></div>';
+		$html .= '<div class="saw-order-runs__stat saw-order-runs__stat--remaining"><dt>' . esc_html__( 'Quizzes remaining', 'nera-strikeawin' ) . '</dt><dd>' . esc_html( (string) $remaining ) . '</dd></div>';
 		$html .= '</dl>';
 		if ( 'void' === $stats['status'] ) {
 			$html .= '<p class="saw-order-runs__note">' . esc_html__( 'This entry was voided.', 'nera-strikeawin' ) . '</p>';

@@ -107,7 +107,7 @@ foreach ( $saw_runs as $saw_entry ) {
 if ( empty( $saw_draw_rows ) ) {
 	?>
 	<p class="saw-draw-results-empty">
-		<?php esc_html_e( 'Your runs, tickets and draw results will appear here.', 'nera-strikeawin' ); ?>
+		<?php esc_html_e( 'Your quizzes, tickets and draw results will appear here.', 'nera-strikeawin' ); ?>
 	</p>
 	<?php
 	return;
@@ -139,7 +139,7 @@ if ( empty( $saw_draw_rows ) ) {
 				echo esc_html(
 					sprintf(
 						/* translators: %s: number of runs played */
-						_n( '%s run', '%s runs', $saw_row['runs_played'], 'nera-strikeawin' ),
+						_n( '%s quiz', '%s quizzes', $saw_row['runs_played'], 'nera-strikeawin' ),
 						number_format_i18n( $saw_row['runs_played'] )
 					)
 				);
