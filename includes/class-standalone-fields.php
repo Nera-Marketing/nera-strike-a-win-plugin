@@ -522,7 +522,7 @@ class Nera_SAW_Standalone_Fields {
 			),
 			'saw_wt_s2_summary'    => array(
 				'key' => 'field_nera_saw_wt_s2_summary', 'scope' => 'walkthrough',
-				'default' => __( 'On this example set, a perfect run would pay 25 tickets on Standard and 150 on Premium.', 'nera-strikeawin' ),
+				'default' => __( 'On this example set, a perfect run would pay 25 tickets on Classic and 150 on Gold.', 'nera-strikeawin' ),
 				'seed' => true, 'fill' => 'empty',
 			),
 			'saw_wt_s3_title'      => array(
