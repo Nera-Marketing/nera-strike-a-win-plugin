@@ -227,8 +227,8 @@ class Nera_SAW_Constants {
 			'referral_enabled'                 => 0,
 			'referral_cap'                     => 5,
 			'tiers'              => array(
-				array( 'key' => 'standard', 'label' => 'Standard', 'price' => 10.0, 'multiplier' => 1, 'ceiling' => 0 ),
-				array( 'key' => 'premium',  'label' => 'Premium',  'price' => 25.0, 'multiplier' => 6, 'ceiling' => 0 ),
+				array( 'key' => 'standard', 'label' => 'Classic', 'price' => 10.0, 'multiplier' => 1, 'ceiling' => 0 ),
+				array( 'key' => 'premium',  'label' => 'Gold',  'price' => 25.0, 'multiplier' => 6, 'ceiling' => 0 ),
 			),
 		);
 	}
