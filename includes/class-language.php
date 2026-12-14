@@ -1890,6 +1890,7 @@ class Nera_SAW_Language {
 				'Last name'                                => 'Фамилия',
 				'%s (optional)'                            => '%s (необязательно)',
 				'Email for your receipt and draw reminders' => 'Email для чека и напоминаний о розыгрыше',
+				'Mobile number'                            => 'Мобильный номер',
 				'Country'                                  => 'Страна',
 				'I am over 18 and agree to the terms and conditions.' => 'Мне есть 18 лет, и я принимаю правила и условия.',
 				'I am 18 or over and accept the terms and conditions and the competition rules.' => 'Мне есть 18 лет, и я принимаю условия и правила конкурса.',

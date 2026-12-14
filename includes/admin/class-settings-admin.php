@@ -491,7 +491,7 @@ class Nera_SAW_Settings_Admin {
 		$checkout_on = Nera_SAW_Checkout::enabled_gateways();
 		echo '<div class="saw-card">';
 		echo '<h2 class="saw-card__head">' . esc_html__( 'Checkout', 'nera-strikeawin' ) . '</h2>';
-		echo '<p class="saw-muted">' . esc_html__( 'The checkout asks for first name, last name and email, and a country (United Kingdom or Ireland) only when shown below, and nothing else; consent is the tick on Before you pay. Which payment methods it offers is set here: Wallet only until a payment provider is agreed. Tick a provider to bring it back. A wallet top-up is unaffected.', 'nera-strikeawin' ) . '</p>';
+		echo '<p class="saw-muted">' . esc_html__( 'The checkout asks for first name, email and mobile number, and a last name and a country (United Kingdom or Ireland) only when shown below, and nothing else; consent is the tick on Before you pay. Which payment methods it offers is set here: Wallet only until a payment provider is agreed. Tick a provider to bring it back. A wallet top-up is unaffected.', 'nera-strikeawin' ) . '</p>';
 		echo '<div class="saw-field-block"><strong>' . esc_html__( 'Payment methods shown', 'nera-strikeawin' ) . '</strong>';
 		$choices = array();
 		if ( function_exists( 'WC' ) && WC()->payment_gateways() ) {

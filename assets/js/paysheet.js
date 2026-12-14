@@ -182,6 +182,9 @@
 				text = input.getAttribute( 'data-saw-err-required' ) || input.validationMessage;
 			} else if ( ! empty && 'email' === input.type && ! input.checkValidity() ) {
 				text = input.getAttribute( 'data-saw-err-email' ) || input.validationMessage;
+			} else if ( ! empty && 'tel' === input.type && input.value.replace( /[\s#0-9_\-+/().]/g, '' ) ) {
+				// WooCommerce's own phone test: anything left after these characters is refused.
+				text = input.getAttribute( 'data-saw-err-phone' ) || input.validationMessage;
 			}
 			if ( text ) {
 				mark( input, text );

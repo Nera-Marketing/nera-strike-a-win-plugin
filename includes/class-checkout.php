@@ -5,9 +5,9 @@
  *
  * Lewis, 2 October: a run is a digital entry, so the checkout asks for as little as it can.
  *
- *  - BILLING: first name, last name, email and, when a setting asks for it, country (else
- *    the United Kingdom). No street, town, postcode, phone, company or order notes (the date
- *    of birth is already taken at registration).
+ *  - BILLING: first name, email and a mobile number; last name and country only when their
+ *    settings ask for them (else no last name, and the United Kingdom). No street, town,
+ *    postcode, company or order notes (the date of birth is already taken at registration).
  *  - COUNTRY: United Kingdom and Ireland only.
  *  - CONSENT: the one tick on Before you pay (age, terms and rules), nothing more at
  *    checkout. Since that is now the only record of the player's agreement, it is also
@@ -233,7 +233,7 @@ class Nera_SAW_Checkout {
 	}
 
 	/**
-	 * First name, email and, when switched on, last name and country. Nothing else.
+	 * First name, email and mobile and, when switched on, last name and country. Nothing else.
 	 *
 	 * @param array $fields Checkout fields.
 	 * @return array
@@ -249,7 +249,19 @@ class Nera_SAW_Checkout {
 			'billing_first_name' => array( 10, 'form-row-first' ),
 			'billing_last_name'  => array( 20, 'form-row-last' ),
 			'billing_email'      => array( 30, 'form-row-wide' ),
+			'billing_phone'      => array( 35, 'form-row-wide' ),
 			'billing_country'    => array( 40, 'form-row-wide' ),
+		);
+
+		// WooCommerce leaves the phone out when its own setting hides it; entries always ask for it.
+		$fields['billing']['billing_phone'] = array_merge(
+			isset( $fields['billing']['billing_phone'] ) ? $fields['billing']['billing_phone'] : array(),
+			array(
+				'label'        => __( 'Mobile number', 'nera-strikeawin' ),
+				'type'         => 'tel',
+				'validate'     => array( 'phone' ),
+				'autocomplete' => 'tel',
+			)
 		);
 
 		foreach ( array_keys( $fields['billing'] ) as $key ) {

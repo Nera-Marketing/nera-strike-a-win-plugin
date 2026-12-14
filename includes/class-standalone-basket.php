@@ -1313,14 +1313,17 @@ class Nera_SAW_Standalone_Basket {
 			'billing_first_name' => $customer ? $customer->get_billing_first_name() : '',
 			'billing_last_name'  => $customer ? $customer->get_billing_last_name() : '',
 			'billing_email'      => $customer ? $customer->get_billing_email() : '',
+			'billing_phone'      => $customer ? $customer->get_billing_phone() : '',
 			'billing_country'    => $customer ? $customer->get_billing_country() : '',
 		);
 
-		// A player who never checked out has no billing name or email yet; the account's own stand in.
+		// A player who never checked out has no billing name, email or mobile yet; the account's
+		// own, and the number given at the free sign-up, stand in.
 		$fallback = array(
 			'billing_first_name' => $user->first_name,
 			'billing_last_name'  => $user->last_name,
 			'billing_email'      => $user->user_email,
+			'billing_phone'      => get_user_meta( $user->ID, Nera_SAW_Free_Signup::META_PHONE, true ),
 		);
 		foreach ( $fallback as $key => $value ) {
 			if ( '' === (string) $values[ $key ] ) {
@@ -1337,7 +1340,7 @@ class Nera_SAW_Standalone_Basket {
 	 * Field names are WooCommerce's, so Pay posts them to the checkout as they are.
 	 *
 	 * @param int $competition_id The basket entry's competition.
-	 * @return array[] Each: name, label, type (text|email|select), value, required, autocomplete, options (select only).
+	 * @return array[] Each: name, label, type (text|email|tel|select), value, required, autocomplete, options (select only).
 	 */
 	public static function pay_sheet_fields( $competition_id ) {
 		$values = self::pay_sheet_billing();
@@ -1364,6 +1367,13 @@ class Nera_SAW_Standalone_Basket {
 				'type'         => 'email',
 				'required'     => true,
 				'autocomplete' => 'email',
+			),
+			array(
+				'name'         => 'billing_phone',
+				'label'        => __( 'Mobile number', 'nera-strikeawin' ),
+				'type'         => 'tel',
+				'required'     => true,
+				'autocomplete' => 'tel',
 			),
 		);
 
@@ -1406,6 +1416,8 @@ class Nera_SAW_Standalone_Basket {
 				'required' => $plain( apply_filters( 'woocommerce_checkout_required_field_notice', sprintf( __( '%s is a required field.', 'woocommerce' ), $bold ), $label, $field['name'] ) ),
 				/* translators: %s: email address */
 				'email'    => 'email' === $field['type'] ? $plain( sprintf( __( '%s is not a valid email address.', 'woocommerce' ), $bold ) ) : '',
+				/* translators: %s: phone number */
+				'phone'    => 'tel' === $field['type'] ? $plain( sprintf( __( '%s is not a valid phone number.', 'woocommerce' ), $bold ) ) : '',
 			);
 		}
 

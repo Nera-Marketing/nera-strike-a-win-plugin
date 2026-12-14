@@ -186,7 +186,7 @@ $saw_pp = (int) Nera_SAW_Standalone_Pages::page_id( Nera_SAW_Standalone_Basket::
 					<?php
 					$saw_fid = 'saw-pay-' . str_replace( '_', '-', $saw_field['name'] );
 					// WooCommerce's messages for this field, shown when Pay on step 1 finds it wrong.
-					$saw_ferr = ' data-saw-err-required="' . esc_attr( $saw_field['errors']['required'] ) . '"' . ( '' !== $saw_field['errors']['email'] ? ' data-saw-err-email="' . esc_attr( $saw_field['errors']['email'] ) . '"' : '' );
+					$saw_ferr = ' data-saw-err-required="' . esc_attr( $saw_field['errors']['required'] ) . '"' . ( '' !== $saw_field['errors']['email'] ? ' data-saw-err-email="' . esc_attr( $saw_field['errors']['email'] ) . '"' : '' ) . ( ! empty( $saw_field['errors']['phone'] ) ? ' data-saw-err-phone="' . esc_attr( $saw_field['errors']['phone'] ) . '"' : '' );
 					?>
 					<label class="saw-field" for="<?php echo esc_attr( $saw_fid ); ?>"><?php echo esc_html( $saw_field['label'] ); ?>
 						<?php if ( 'select' === $saw_field['type'] ) : ?>
