@@ -88,6 +88,17 @@ class Nera_SAW_Language {
 	}
 
 	/**
+	 * The pay sheet is drawn, and posts its order, over AJAX, where no screen check
+	 * holds; both requests carry `saw_basket`.
+	 *
+	 * @return bool
+	 */
+	protected static function is_pay_sheet_request() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- choosing display strings, not acting on input.
+		return isset( $_REQUEST['saw_basket'] ) && '1' === (string) $_REQUEST['saw_basket'];
+	}
+
+	/**
 	 * Hooks.
 	 */
 	public static function init() {
@@ -1104,7 +1115,7 @@ class Nera_SAW_Language {
 		if ( 'nera-spending-limit' !== $domain || is_admin() || 'ru' !== self::current() ) {
 			return $translated;
 		}
-		if ( ! self::is_account_screen() ) {
+		if ( ! self::is_account_screen() && ! self::is_pay_sheet_request() ) {
 			return $translated;
 		}
 

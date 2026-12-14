@@ -169,7 +169,7 @@ class Nera_SAW_Wallet {
 	 *
 	 * @return int
 	 */
-	private static function product_id() {
+	public static function product_id() {
 		if ( ! function_exists( 'get_wallet_rechargeable_product' ) ) {
 			return 0;
 		}
