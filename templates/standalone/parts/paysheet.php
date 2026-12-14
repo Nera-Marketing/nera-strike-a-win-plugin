@@ -188,17 +188,33 @@ $saw_pp = (int) Nera_SAW_Standalone_Pages::page_id( Nera_SAW_Standalone_Basket::
 					// WooCommerce's messages for this field, shown when Pay on step 1 finds it wrong.
 					$saw_ferr = ' data-saw-err-required="' . esc_attr( $saw_field['errors']['required'] ) . '"' . ( '' !== $saw_field['errors']['email'] ? ' data-saw-err-email="' . esc_attr( $saw_field['errors']['email'] ) . '"' : '' ) . ( ! empty( $saw_field['errors']['phone'] ) ? ' data-saw-err-phone="' . esc_attr( $saw_field['errors']['phone'] ) . '"' : '' );
 					?>
-					<label class="saw-field" for="<?php echo esc_attr( $saw_fid ); ?>"><?php echo esc_html( $saw_field['label'] ); ?>
-						<?php if ( 'select' === $saw_field['type'] ) : ?>
-							<select id="<?php echo esc_attr( $saw_fid ); ?>" name="<?php echo esc_attr( $saw_field['name'] ); ?>" autocomplete="<?php echo esc_attr( $saw_field['autocomplete'] ); ?>"<?php echo $saw_field['required'] ? ' required' : ''; ?><?php echo $saw_ferr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>>
-								<?php foreach ( $saw_field['options'] as $saw_code => $saw_name ) : ?>
-									<option value="<?php echo esc_attr( $saw_code ); ?>"<?php selected( $saw_field['value'], (string) $saw_code ); ?>><?php echo esc_html( html_entity_decode( $saw_name, ENT_QUOTES, 'UTF-8' ) ); ?></option>
-								<?php endforeach; ?>
-							</select>
-						<?php else : ?>
-							<input type="<?php echo esc_attr( $saw_field['type'] ); ?>" id="<?php echo esc_attr( $saw_fid ); ?>" name="<?php echo esc_attr( $saw_field['name'] ); ?>" value="<?php echo esc_attr( $saw_field['value'] ); ?>" autocomplete="<?php echo esc_attr( $saw_field['autocomplete'] ); ?>"<?php echo 'email' === $saw_field['type'] ? ' inputmode="email"' : ''; ?><?php echo $saw_field['required'] ? ' required' : ''; ?><?php echo $saw_ferr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>>
-						<?php endif; ?>
-					</label>
+					<?php if ( ! empty( $saw_field['country'] ) ) : ?>
+						<?php // The free sign-up's phone field: its own label for the box, the picker named by its aria-label. ?>
+						<div class="saw-field saw-field--phone">
+							<label for="<?php echo esc_attr( $saw_fid ); ?>"><?php echo esc_html( $saw_field['label'] ); ?></label>
+							<div class="saw-join__phone">
+								<select id="<?php echo esc_attr( $saw_fid ); ?>-country" name="<?php echo esc_attr( $saw_field['country']['name'] ); ?>" aria-label="<?php echo esc_attr( $saw_field['country']['label'] ); ?>" autocomplete="tel-country-code">
+									<?php foreach ( $saw_field['country']['options'] as $saw_iso => $saw_dial ) : ?>
+										<option value="<?php echo esc_attr( $saw_iso ); ?>"<?php selected( $saw_field['country']['value'], $saw_iso ); ?>><?php echo esc_html( $saw_iso . ' ' . $saw_dial ); ?></option>
+									<?php endforeach; ?>
+								</select>
+								<input type="tel" id="<?php echo esc_attr( $saw_fid ); ?>" name="<?php echo esc_attr( $saw_field['name'] ); ?>" value="<?php echo esc_attr( $saw_field['value'] ); ?>" inputmode="tel" autocomplete="<?php echo esc_attr( $saw_field['autocomplete'] ); ?>"<?php echo $saw_field['required'] ? ' required' : ''; ?><?php echo $saw_ferr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>>
+							</div>
+							<span class="saw-join__hint"><?php echo esc_html( $saw_field['hint'] ); ?></span>
+						</div>
+					<?php else : ?>
+						<label class="saw-field" for="<?php echo esc_attr( $saw_fid ); ?>"><?php echo esc_html( $saw_field['label'] ); ?>
+							<?php if ( 'select' === $saw_field['type'] ) : ?>
+								<select id="<?php echo esc_attr( $saw_fid ); ?>" name="<?php echo esc_attr( $saw_field['name'] ); ?>" autocomplete="<?php echo esc_attr( $saw_field['autocomplete'] ); ?>"<?php echo $saw_field['required'] ? ' required' : ''; ?><?php echo $saw_ferr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>>
+									<?php foreach ( $saw_field['options'] as $saw_code => $saw_name ) : ?>
+										<option value="<?php echo esc_attr( $saw_code ); ?>"<?php selected( $saw_field['value'], (string) $saw_code ); ?>><?php echo esc_html( html_entity_decode( $saw_name, ENT_QUOTES, 'UTF-8' ) ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							<?php else : ?>
+								<input type="<?php echo esc_attr( $saw_field['type'] ); ?>" id="<?php echo esc_attr( $saw_fid ); ?>" name="<?php echo esc_attr( $saw_field['name'] ); ?>" value="<?php echo esc_attr( $saw_field['value'] ); ?>" autocomplete="<?php echo esc_attr( $saw_field['autocomplete'] ); ?>"<?php echo 'email' === $saw_field['type'] ? ' inputmode="email"' : ''; ?><?php echo $saw_field['required'] ? ' required' : ''; ?><?php echo $saw_ferr; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above. ?>>
+							<?php endif; ?>
+						</label>
+					<?php endif; ?>
 				<?php endforeach; ?>
 			</fieldset>
 			<?php endif; ?>

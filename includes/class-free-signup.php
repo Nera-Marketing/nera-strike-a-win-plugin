@@ -157,21 +157,15 @@ class Nera_SAW_Free_Signup {
 	public static function validate( array $input ) {
 		$email   = strtolower( trim( sanitize_email( (string) ( $input['email'] ?? '' ) ) ) );
 		$country = strtoupper( sanitize_key( (string) ( $input['country'] ?? '' ) ) );
-		$digits  = preg_replace( '/\D+/', '', (string) ( $input['phone'] ?? '' ) );
+		$phone   = self::normalise_phone( $country, $input['phone'] ?? '' );
 		$consent = ! empty( $input['consent'] );
-
-		// A national number written with its trunk 0 (07700 900123) drops it, except
-		// where the 0 belongs to the number itself.
-		if ( 'IT' !== $country && '0' === substr( $digits, 0, 1 ) ) {
-			$digits = substr( $digits, 1 );
-		}
 
 		$fields = array();
 		if ( '' === $email || ! is_email( $email ) ) {
 			$fields['email'] = Nera_SAW_I18n::t( 'Enter a valid email address.' );
 		}
-		if ( ! isset( self::COUNTRIES[ $country ] ) || strlen( $digits ) < 6 || strlen( $digits ) > 14 ) {
-			$fields['phone'] = Nera_SAW_I18n::t( 'Enter a valid mobile number.' );
+		if ( is_wp_error( $phone ) ) {
+			$fields['phone'] = $phone->get_error_message();
 		}
 		if ( ! $consent ) {
 			$fields['consent'] = Nera_SAW_I18n::t( 'Tick this box to continue.' );
@@ -182,11 +176,111 @@ class Nera_SAW_Free_Signup {
 
 		return array(
 			'email'          => $email,
-			'phone'          => '+' . self::COUNTRIES[ $country ] . $digits,
+			'phone'          => $phone,
 			'country'        => $country,
 			'consent_at'     => time(),
 			'marketing'      => ! empty( $input['marketing'] ) ? 'yes' : 'no',
 			'competition_id' => self::competition( $input['competition_id'] ?? 0 ),
+		);
+	}
+
+	/**
+	 * A mobile number as it is stored: the country's dialling code and its 6 to 14 national digits.
+	 *
+	 * @param string $country ISO code, a key of COUNTRIES.
+	 * @param string $number  The number as typed.
+	 * @return string|WP_Error +<dial><digits>, or an error carrying the form's message.
+	 */
+	public static function normalise_phone( $country, $number ) {
+		$country = strtoupper( sanitize_key( (string) $country ) );
+		$number  = trim( (string) $number );
+		$error   = new WP_Error( 'saw_invalid_phone', Nera_SAW_I18n::t( 'Enter a valid mobile number.' ) );
+		if ( ! isset( self::COUNTRIES[ $country ] ) ) {
+			return $error;
+		}
+
+		// A number written in international form (+44 7700 900123, 0044 …) must carry the
+		// chosen country's code, which is then dropped so the code is not stored twice.
+		$intl = preg_match( '/^(\+|00)/', $number, $prefix );
+		$digits = preg_replace( '/\D+/', '', $intl ? substr( $number, strlen( $prefix[0] ) ) : $number );
+		if ( $intl ) {
+			$dial = self::COUNTRIES[ $country ];
+			if ( 0 !== strpos( $digits, $dial ) ) {
+				return $error;
+			}
+			$digits = substr( $digits, strlen( $dial ) );
+		}
+
+		// A national number written with its trunk 0 (07700 900123) drops it, except
+		// where the 0 belongs to the number itself.
+		if ( 'IT' !== $country && '0' === substr( $digits, 0, 1 ) ) {
+			$digits = substr( $digits, 1 );
+		}
+
+		if ( strlen( $digits ) < 6 || strlen( $digits ) > 14 ) {
+			return $error;
+		}
+
+		return '+' . self::COUNTRIES[ $country ] . $digits;
+	}
+
+	/**
+	 * A stored number split back into the form's country and national number.
+	 *
+	 * A number kept as typed (no +) is read as a national number of the default country. A
+	 * + number whose dialling code is not offered gives the default country and an empty box,
+	 * since its national part cannot be told apart. Countries sharing a code (+7) read as the
+	 * default country when it is one of them, else the first listed.
+	 *
+	 * @param string $stored  The saved number.
+	 * @param string $default ISO code to fall back to; default_country() when empty.
+	 * @return array { 0: ISO code, 1: national digits }
+	 */
+	public static function split_phone( $stored, $default = '' ) {
+		$default = isset( self::COUNTRIES[ $default ] ) ? $default : self::default_country();
+		$stored  = trim( (string) $stored );
+		$digits  = preg_replace( '/\D+/', '', $stored );
+		if ( '' === $digits ) {
+			return array( $default, '' );
+		}
+
+		if ( '+' !== substr( $stored, 0, 1 ) ) {
+			if ( 'IT' !== $default && '0' === substr( $digits, 0, 1 ) ) {
+				$digits = substr( $digits, 1 );
+			}
+			return array( $default, $digits );
+		}
+
+		$order = array_merge( array( $default => self::COUNTRIES[ $default ] ), self::COUNTRIES );
+		foreach ( $order as $iso => $dial ) {
+			if ( 0 === strpos( $digits, $dial ) ) {
+				return array( $iso, substr( $digits, strlen( $dial ) ) );
+			}
+		}
+
+		return array( $default, '' );
+	}
+
+	/**
+	 * The country a phone field starts on: Russia for the Russian site, else the UK.
+	 *
+	 * @return string ISO code.
+	 */
+	public static function default_country() {
+		return 'ru' === Nera_SAW_Language::current() ? 'RU' : 'GB';
+	}
+
+	/**
+	 * The country-code picker's options.
+	 *
+	 * @return array ISO code => '+code'.
+	 */
+	public static function dial_codes() {
+		return array_map(
+			static function ( $code ) {
+				return '+' . $code;
+			},
+			self::COUNTRIES
 		);
 	}
 
@@ -872,17 +966,12 @@ class Nera_SAW_Free_Signup {
 		$asked   = isset( $_GET['c'] ) ? absint( $_GET['c'] ) : 0;
 		$posted  = self::$posted ? self::$posted : array( 'values' => self::pending_values(), 'errors' => array() );
 		$values  = $posted['values'];
-		$default = 'ru' === Nera_SAW_Language::current() ? 'RU' : 'GB';
+		$default = self::default_country();
 		$country = isset( $values['country'] ) ? strtoupper( (string) $values['country'] ) : $default;
 
 		return array(
 			'competition_id' => self::competition( ! empty( $values['competition_id'] ) ? $values['competition_id'] : $asked ),
-			'countries'      => array_map(
-				static function ( $code ) {
-					return '+' . $code;
-				},
-				self::COUNTRIES
-			),
+			'countries'      => self::dial_codes(),
 			'country'        => isset( self::COUNTRIES[ $country ] ) ? $country : $default,
 			'values'         => $values,
 			'errors'         => $posted['errors'],

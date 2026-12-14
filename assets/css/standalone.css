@@ -4582,6 +4582,10 @@ html.saw-live-modal-open { overflow: hidden; }
 .saw-paysheet__fields .saw-field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
 .saw-paysheet__fields .saw-field__err { margin: 0; }
 .saw-paysheet__fields .saw-field + .saw-field__err { margin-top: 4px; }
+/* Mobile: the country-code picker beside the number, on the pay sheet and the checkout. */
+.saw-join__phone { display: flex; gap: 8px; }
+.saw-join__phone input { flex: 1; min-width: 0; }
+.woocommerce-billing-fields .saw-join__hint { display: block; }
 /* Pay sheet method picker: a radio per method, one per line. */
 .saw-paysheet__methods { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 0; padding: 0; border: 0; min-width: 0; }
 .saw-paysheet__methods .saw-method { display: flex; align-items: center; gap: 8px; }
