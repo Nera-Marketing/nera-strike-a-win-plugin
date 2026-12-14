@@ -142,8 +142,8 @@ class Nera_SAW_Constants {
 			array( 'key' => 'a', 'label' => 'Easy',      'rank' => 1, 'reward' => 1, 'color' => '#2e7d32', 'deleted' => false ),
 			array( 'key' => 'b', 'label' => 'Moderate',  'rank' => 2, 'reward' => 2, 'color' => '#7cb342', 'deleted' => false ),
 			array( 'key' => 'c', 'label' => 'Hard',      'rank' => 3, 'reward' => 3, 'color' => '#f9a825', 'deleted' => false ),
-			array( 'key' => 'd', 'label' => 'Very Hard', 'rank' => 4, 'reward' => 4, 'color' => '#ef6c00', 'deleted' => false ),
-			array( 'key' => 'e', 'label' => 'Expert',    'rank' => 5, 'reward' => 5, 'color' => '#c62828', 'deleted' => false ),
+			array( 'key' => 'd', 'label' => 'Very Hard', 'rank' => 4, 'reward' => 7, 'color' => '#ef6c00', 'deleted' => false ),
+			array( 'key' => 'e', 'label' => 'Expert',    'rank' => 5, 'reward' => 7, 'color' => '#c62828', 'deleted' => false ),
 		);
 	}
 

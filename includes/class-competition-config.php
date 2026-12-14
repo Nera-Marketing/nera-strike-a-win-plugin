@@ -60,7 +60,7 @@ class Nera_SAW_Competition_Config {
 			// show nothing). Not the price of a run: that comes from the tiers.
 			'market_value'   => '',
 			'total_time'     => 0, // whole-quiz minutes (Type 2, future).
-			'distribution'   => array(), // level_key => count.
+			'distribution'   => self::default_distribution(), // level_key => count.
 			'level_rewards'  => array(), // level_key => tickets override.
 			'tier_overrides' => array(), // tier_key => { enabled, price, multiplier, ceiling } (blank = inherit global).
 			// Draw entry (client follow-up on Draw results): an offline, by-hand
@@ -72,6 +72,21 @@ class Nera_SAW_Competition_Config {
 			'draw_closed'    => false,
 			'prizes'         => array(), // see Nera_SAW_Draw_Prizes for the row shape.
 		);
+	}
+
+	/**
+	 * Questions per level for a competition that has not set its own: 3, 3, 3 and 1
+	 * on the first four levels in rank order (a ten-question run), none on the rest.
+	 *
+	 * @return array level_key => count.
+	 */
+	public static function default_distribution() {
+		$split = array( 3, 3, 3, 1 );
+		$out   = array();
+		foreach ( Nera_SAW_Constants::ladder() as $i => $level ) {
+			$out[ $level['key'] ] = isset( $split[ $i ] ) ? $split[ $i ] : 0;
+		}
+		return $out;
 	}
 
 	/**
