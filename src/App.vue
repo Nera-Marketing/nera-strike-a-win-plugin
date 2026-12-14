@@ -181,7 +181,7 @@ const timerSeconds = ref( 0 );
 // The server's verdict per answered slot (slot_no: true when right), for the ladder chips.
 const scoredSlots = ref( {} );
 // Answers go to the server one at a time, in order: the server starts slot N+1's clock
-// only once N is scored, so N+1's answer must never overtake N's (ADR 0041).
+// only once N is scored, so N+1's answer must never overtake N's (ADR 0044).
 let answerChain = Promise.resolve();
 // A commit failed while the quiz had already moved on (answer feedback off): the
 // queued answers are dropped and Try again picks the run up from the server.
@@ -248,8 +248,8 @@ const slotContentCache = new Map();
 // The ladder chips: every slot's reward (already times the tier multiplier) and
 // its obfuscated key, in slot order. Reactive copy of the cache, which is not.
 const ladderSlots = ref( [] );
-// Start/Resume send the question text for the live slot and the next one only; each
-// answer reply brings the one after (ahead). Entries merge, so the ladder-only entry
+// Start/Resume send the question text for the live slot only; each answer reply
+// brings the one it makes live (ADR 0044). Entries merge, so the ladder-only entry
 // from a later Start never wipes text already held.
 const contentWaiters = new Map();
 function cacheSlotContent( slots ) {
@@ -404,9 +404,9 @@ function onPageHide() {
 }
 
 /* --- Interruption ----------------------------------------------------------
- * No ping. The server's question deadline is the only clock (ADR 0042): a
+ * No ping. The server's question deadline is the only clock (ADR 0044): a
  * player who comes back to a live question past its deadline finds it scored as
- * a timeout, the question sent ahead swapped and the next one on a full timer.
+ * a timeout and the next one on a full timer.
  * The countdown is a 1 s interval that a frozen or backgrounded tab stops, so on
  * a tab return the time left is recomputed from the wall clock (display only):
  * inside the deadline the countdown is corrected and nothing is sent; past the
@@ -864,7 +864,7 @@ function resumeHold() {
 
 // Paused while the leave dialog is up, so the next question never appears behind the
 // modal. Its server clock started at the answer plus the hold all the same: time spent
-// in the dialog comes off it (ADR 0041).
+// in the dialog comes off it (ADR 0044).
 function pauseHold() {
 	clearHoldTicker();
 }
@@ -1578,11 +1578,7 @@ function applyState( state ) {
 	if ( state.spins_final !== null && state.spins_final !== undefined ) {
 		spinsFinal.value = state.spins_final;
 	}
-	// Start/Resume send slots; an answer reply sends ahead.
 	cacheSlotContent( state.slots );
-	if ( state.ahead ) {
-		cacheSlotContent( [ state.ahead ] );
-	}
 	if ( state.timer_seconds ) {
 		timerSeconds.value = state.timer_seconds;
 	}
@@ -1659,9 +1655,9 @@ async function leaveNowFlow() {
 
 // The countdown for a slot the server has stamped: what it had left when the reply
 // came, less the time since (the reveal). Never more than one timer, so a reveal cut
-// short by Next does not show the rest of the hold as extra time. With no server clock
-// yet (answer feedback off: the next question shows before the reply) a full timer,
-// which the server's deadline, started later, always covers.
+// short by Next does not show the rest of the hold as extra time. With no clock passed
+// (answer feedback off: the page moves on before the reply) a full timer; loadSlot()
+// replaces it with the server's reading once the reply has brought the question.
 function countdownFrom( clock ) {
 	const full = timerSeconds.value;
 	if ( ! clock || null === clock.seconds_left || undefined === clock.seconds_left ) {
@@ -1677,9 +1673,9 @@ async function loadSlot( slotNo, clock ) {
 	clearHold();
 	retryAction = () => loadSlot( slotNo, clock );
 	const seq = ++loadSeq;
-	// The text comes with the previous answer's reply: a tap faster than that reply
-	// (feedback off) waits for it here, with nothing tappable on screen. A failed
-	// reply goes to the error screen, and a later load drops this one.
+	// The text comes with the reply that starts this slot's clock: a tap faster than
+	// that reply (feedback off) waits for it here, with nothing tappable on screen. A
+	// failed reply goes to the error screen, and a later load drops this one.
 	let cached = slotContentCache.get( slotNo );
 	if ( ! cached || ! ( 'question' in cached ) ) {
 		phase.value = 'loading';
@@ -1696,6 +1692,11 @@ async function loadSlot( slotNo, clock ) {
 	slot.slot_no = slotNo;
 	slot.timer_seconds = timerSeconds.value;
 	slot.seconds_left = countdownFrom( clock );
+	if ( ! clock && serverClock && serverClock.slot === slotNo ) {
+		// The reply that brought the text stamped the clock it is already running on.
+		const left = Math.round( wallSecondsLeft() );
+		slot.seconds_left = Math.max( 1, timerSeconds.value ? Math.min( timerSeconds.value, left ) : left );
+	}
 	if ( clock ) {
 		noteServerClock( slotNo, clock.seconds_left, clock.at );
 	}
@@ -1809,7 +1810,7 @@ function answeredReply( slotNo, data ) {
 		run_id: runId.value,
 		status: d.run_status,
 		next_slot: d.next_slot,
-		ahead: d.ahead,
+		slots: d.slots,
 		seconds_left: d.seconds_left,
 		spins_so_far: d.spins_so_far,
 		spins_final: d.spins_final,
@@ -1850,8 +1851,8 @@ function commitAnswer( slotNo, option ) {
 		reply.receivedAt = performance.now();
 		// Cached here, not in submit(): with feedback off submit() does not wait for this.
 		if ( run === runId.value ) {
-			// A late answer's reply also carries the swapped live question (slots).
-			cacheSlotContent( [ reply.ahead, ...( Array.isArray( reply.slots ) ? reply.slots : [] ) ].filter( Boolean ) );
+			// The new live question comes only with this reply.
+			cacheSlotContent( reply.slots );
 			if ( reply.next_slot ) {
 				noteServerClock( reply.next_slot, reply.seconds_left );
 			}
@@ -1899,11 +1900,6 @@ async function submit( option ) {
 		commit.then( ( reply ) => {
 			if ( reply ) {
 				noteReply( reply );
-				// A late answer swapped the question already on screen.
-				const swapped = Array.isArray( reply.slots ) && reply.slots[ 0 ];
-				if ( swapped && 'question' === phase.value && slot.slot_no === swapped.slot_no ) {
-					loadSlot( swapped.slot_no, { seconds_left: reply.seconds_left, at: reply.receivedAt } );
-				}
 			}
 		} ).catch( ( e ) => {
 			if ( commitBroken ) {

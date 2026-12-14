@@ -155,7 +155,7 @@ class Nera_SAW_Run {
 
 		$run   = self::get( $run_id );
 		// Slot 1's clock starts now, on the server: the client arms its countdown from
-		// the seconds_left this returns (ADR 0041).
+		// the seconds_left this returns (ADR 0044).
 		$clock = self::live_clock( $run, $config );
 		$state = self::state( $run ) + $clock;
 		// The whole run's content, once, instead of one fetch per question as the
@@ -699,9 +699,9 @@ class Nera_SAW_Run {
 
 	/**
 	 * Every slot's ladder and stage fields at once, plus question text and
-	 * options for the first two unanswered slots only: the live question and the
-	 * one after it. Each answer reply brings the next one (ahead_content()), so the
-	 * browser never holds a question it could look up ahead of time. No
+	 * options for the live question only (the first unanswered slot, whose clock
+	 * is already stamped). Each answer reply brings the question it makes live, so
+	 * the browser never holds a question before its clock starts (ADR 0044). No
 	 * correct-answer flag anywhere in it, same guarantee as serve_slot(). Sent from
 	 * start()/resume(), so the ladder can show every slot's reward from Start.
 	 *
@@ -738,7 +738,7 @@ class Nera_SAW_Run {
 		$stage_map = self::stage_map_for_slots( (array) $slots, $config );
 
 		$out          = array();
-		$content_left = 2;
+		$content_left = 1;
 		foreach ( (array) $slots as $slot ) {
 			$snapshot = self::ensure_slot_snapshot( $slot );
 			if ( ! $snapshot ) {
@@ -782,7 +782,7 @@ class Nera_SAW_Run {
 	/**
 	 * A slot's question text and display-ordered options, with no correct-answer
 	 * flag. The only place question content is put into a response: callers send
-	 * it for the first two unanswered slots of a run and no further.
+	 * it for the live question of a run only (ADR 0044).
 	 *
 	 * @param object     $slot     Run slot row.
 	 * @param array|null $snapshot Its snapshot, when the caller already has it.
@@ -825,23 +825,6 @@ class Nera_SAW_Run {
 	 */
 	public static function question_key( $run_id, $slot_no, $question_id ) {
 		return substr( wp_hash( 'saw_q|' . (int) $run_id . '|' . (int) $slot_no . '|' . (int) $question_id ), 0, 16 );
-	}
-
-	/**
-	 * The content of the slot after the new live one, for an answer reply: with
-	 * the live slot already held, this keeps the browser one question ahead.
-	 * One slot lookup, no stage fields (the client has them from Start).
-	 *
-	 * @param int         $run_id Run ID.
-	 * @param object|null $next   The new live slot, or null when the run is done.
-	 * @return array|null
-	 */
-	private static function ahead_content( $run_id, $next ) {
-		if ( ! $next ) {
-			return null;
-		}
-		$slot = self::get_slot( $run_id, (int) $next->slot_no + 1 );
-		return $slot && empty( $slot->answered_at ) ? self::slot_content( $slot ) : null;
 	}
 
 	/**
@@ -1073,8 +1056,8 @@ class Nera_SAW_Run {
 		$config      = json_decode( (string) $run->config_snapshot, true );
 		$config      = is_array( $config ) ? $config : array();
 
-		// A late answer on the live question is a return to a lapsed question: the
-		// question sent ahead was in the browser all that time, so it is swapped too.
+		// A late answer on the live question is a return to a lapsed question: it is
+		// scored as a timeout and the next question is armed.
 		$first = $timed_out ? self::next_unanswered_slot( $run_id ) : null;
 		$lapse = null;
 		if ( $first && (int) $first->id === (int) $slot->id ) {
@@ -1140,7 +1123,7 @@ class Nera_SAW_Run {
 		$seconds_left = null;
 		if ( $next ) {
 			// The next question's clock starts on the server, once the reveal of this
-			// one is over: nothing the client sends moves it (ADR 0041).
+			// one is over: nothing the client sends moves it (ADR 0044).
 			self::stamp_slot( $run, $next, $config, self::ts( $answered_at ) + self::feedback_hold_seconds() );
 			$seconds_left = self::slot_seconds_left( $next );
 		} else {
@@ -1165,9 +1148,8 @@ class Nera_SAW_Run {
 			'seconds_left'   => $seconds_left,
 			'spins_so_far'   => (int) self::spins_so_far( $run_id ),
 			'spins_final'    => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
-			'ahead'          => self::ahead_content( $run_id, $next ),
-			// The new live question, when the one the browser holds was swapped.
-			'slots'          => ( $lapse && $lapse['swapped'] && $next ) ? array( self::slot_content( $next ) ) : null,
+			// The new live question: its text goes out only once its clock is stamped (ADR 0044).
+			'slots'          => self::live_content( $next ),
 			'result'         => array(
 				'slot_no'       => (int) $slot_no,
 				'correct'       => (bool) $correct,
@@ -1238,9 +1220,21 @@ class Nera_SAW_Run {
 				'seconds_left'  => $next ? self::slot_seconds_left( $next ) : null,
 				'spins_so_far'  => (int) self::spins_so_far( $run_id ),
 				'spins_final'   => $done && 'finalized' === $done->status ? (int) $done->spins_confirmed : null,
-				'ahead'         => self::ahead_content( $run_id, $next ),
+				'slots'         => self::live_content( $next ),
 			)
 		);
+	}
+
+	/**
+	 * The new live slot's content for an answer reply, as a one-entry slots list;
+	 * null when the run is done. No stage fields (the client has them from Start).
+	 *
+	 * @param object|null $next The new live slot.
+	 * @return array|null
+	 */
+	private static function live_content( $next ) {
+		$content = $next ? self::slot_content( $next ) : null;
+		return $content ? array( $content ) : null;
 	}
 
 	/**
@@ -2734,7 +2728,7 @@ class Nera_SAW_Run {
 	 * Only the run-level clock. A question's own clock starts when it is stamped:
 	 * slot 1 at Start, each later slot at the previous answer plus the answer
 	 * reveal's hold, so the reveal is never paid for out of the question's timer
-	 * (ADR 0030, ADR 0041).
+	 * (ADR 0030, ADR 0044).
 	 *
 	 * @param int   $run_id     Run ID.
 	 * @param int   $slot_count Number of slots drawn.
@@ -2759,12 +2753,12 @@ class Nera_SAW_Run {
 	}
 
 	/* ====================================================================
-	 * Interrupted runs: the question deadline is the only clock (ADR 0042)
+	 * Interrupted runs: the question deadline is the only clock (ADR 0044)
 	 *
 	 * Nothing tells the server a player is still there, and nothing is frozen.
 	 * A player who comes back (Start on the active run, /resume, or a late
 	 * /answer) to a live question whose deadline has passed finds it scored as a
-	 * timeout, the question sent ahead swapped and the next one on a full timer.
+	 * timeout and the next one on a full timer.
 	 * ================================================================== */
 
 	/**
@@ -3004,12 +2998,12 @@ class Nera_SAW_Run {
 	 * answer recorded.
 	 *
 	 * The first return in a run (resume_count 0) is a recovery, when the bank has an
-	 * unseen question left for the lapsed slot: nothing is scored,
-	 * the lapsed question and the one sent ahead are swapped for unseen questions of
-	 * the same level and reward, and the lapsed slot starts again on a full timer. A
-	 * later return scores the lapsed question as a timeout, swaps the question sent
-	 * ahead (its text was in the browser while the player was away) and arms it on a
-	 * full timer. A late answer never recovers: the player was there.
+	 * unseen question left for the lapsed slot: nothing is scored, the lapsed
+	 * question is swapped for an unseen one of the same level and reward, and the
+	 * slot starts again on a full timer. A later return scores the lapsed question
+	 * as a timeout and arms the next slot on a full timer; its text was never sent,
+	 * so it keeps its question (ADR 0044). A late answer never recovers: the player
+	 * was there.
 	 *
 	 * A return is claimed on the run row (resume_count moves from the value read to
 	 * the next), so of parallel returns one writes and the others find the count
@@ -3023,13 +3017,13 @@ class Nera_SAW_Run {
 	 * @param bool   $count  Whether this return counts on resume_count (a late
 	 *                       answer does not: the player never left).
 	 * @param array  $scored Extra fields for the lapsed slot's row.
-	 * @return array{claimed: bool, failed: bool, next: object|null, swapped: bool}
+	 * @return array{claimed: bool, failed: bool, next: object|null}
 	 */
 	private static function return_to_lapsed( $run, $arm_ts, $count = true, array $scored = array() ) {
 		global $wpdb;
 		$runs   = Nera_SAW_Database::table( 'runs' );
 		$slots  = Nera_SAW_Database::table( 'run_slots' );
-		$out    = array( 'claimed' => false, 'failed' => false, 'next' => null, 'swapped' => false );
+		$out    = array( 'claimed' => false, 'failed' => false, 'next' => null );
 		$now_ts = self::ts( current_time( 'mysql' ) );
 		$config = json_decode( (string) $run->config_snapshot, true );
 		$config = is_array( $config ) ? $config : array();
@@ -3045,7 +3039,7 @@ class Nera_SAW_Run {
 			return $out;
 		}
 		$lapsed = $open[0];
-		$ahead  = isset( $open[1] ) ? $open[1] : null;
+		$after  = isset( $open[1] ) ? $open[1] : null;
 
 		// Read after the caller decided: a parallel return may have re-armed the slot since.
 		if ( ! $lapsed->deadline_at || self::ts( $lapsed->deadline_at ) + Nera_SAW_Constants::LATENCY_GRACE_SECONDS >= $now_ts ) {
@@ -3058,15 +3052,12 @@ class Nera_SAW_Run {
 		// writes. A request that loses the claim drew for nothing and writes nothing.
 		$exclude   = self::resume_exclude_ids( $run );
 		$live_pick = $recover ? Nera_SAW_Question_Bank::draw_replacement( (string) $lapsed->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
-		if ( $live_pick ) {
-			$exclude[] = (int) $live_pick['question_id'];
-		} else {
+		if ( ! $live_pick ) {
 			// No unseen question left to recover with: re-arming the lapsed one would
 			// give its text, already read while away, a full timer. It is scored as a
 			// later lapse is, and the recovery is used up.
 			$recover = false;
 		}
-		$pick = $ahead ? Nera_SAW_Question_Bank::draw_replacement( (string) $ahead->level_key, (int) $run->competition_id, (int) $run->user_id, $exclude, $lang ) : null;
 
 		$ended_ts = min( self::ts( $lapsed->deadline_at ), $now_ts );
 		$guard    = array(
@@ -3076,7 +3067,7 @@ class Nera_SAW_Run {
 		$wpdb->query( 'START TRANSACTION' );
 		$ok     = true;
 		$failed = false;
-		if ( $count && ( $recover || $ahead ) ) {
+		if ( $count && ( $recover || $after ) ) {
 			$claim  = $wpdb->query( $wpdb->prepare( "UPDATE {$runs} SET resume_count = resume_count + 1 WHERE id = %d AND resume_count = %d", (int) $run->id, $resumes ) );
 			$failed = false === $claim;
 			$ok     = 1 === (int) $claim;
@@ -3112,25 +3103,6 @@ class Nera_SAW_Run {
 			$failed = false === $claimed;
 			$ok     = 1 === (int) $claimed;
 		}
-		if ( $ok && $pick ) {
-			$swap = self::update_slot(
-				(int) $ahead->id,
-				array(
-					'question_id'       => (int) $pick['question_id'],
-					'question_snapshot' => null,
-					'was_seen'          => (int) $pick['was_seen'],
-					'served_at'         => null,
-					'deadline_at'       => null,
-				),
-				array( 'answered_at' => null )
-			);
-			$failed = false === $swap;
-			$ok     = ! $failed;
-			// Nothing matched: the question ahead stays as it was, logged as not swapped.
-			if ( 0 === $swap ) {
-				$pick = null;
-			}
-		}
 		$db_error = (string) $wpdb->last_error;
 		$wpdb->query( $ok ? 'COMMIT' : 'ROLLBACK' );
 		if ( ! $ok ) {
@@ -3152,20 +3124,18 @@ class Nera_SAW_Run {
 		}
 
 		$out['claimed'] = true;
-		if ( ! $recover && ! $ahead ) {
+		if ( ! $recover && ! $after ) {
 			return $out;
 		}
 
-		// The recovered slot is the live one again; otherwise the question ahead is next.
-		$next = self::get_slot( (int) $run->id, (int) ( $recover ? $lapsed->slot_no : $ahead->slot_no ) );
+		// The recovered slot is the live one again; otherwise the slot after it is.
+		$next = self::get_slot( (int) $run->id, (int) ( $recover ? $lapsed->slot_no : $after->slot_no ) );
 		if ( $next && ! $next->answered_at ) {
 			self::stamp_slot( $run, $next, $config, $arm_ts );
 			$out['next'] = $next;
 		}
-		$out['swapped'] = (bool) $pick || (bool) $live_pick;
 
-		$swaps  = array();
-		$failed = array();
+		$swaps = array();
 		if ( $recover ) {
 			$swaps[] = array(
 				'slot_no' => (int) $lapsed->slot_no,
@@ -3173,19 +3143,8 @@ class Nera_SAW_Run {
 				'new'     => (int) $live_pick['question_id'],
 			);
 		}
-		if ( $ahead ) {
-			if ( $pick ) {
-				$swaps[] = array(
-					'slot_no' => (int) $ahead->slot_no,
-					'old'     => (int) $ahead->question_id,
-					'new'     => (int) $pick['question_id'],
-				);
-			} else {
-				$failed[] = (int) $ahead->slot_no;
-			}
-		}
 		if ( $swaps ) {
-			// The old questions' text reached the browser.
+			// The old question's text reached the browser.
 			Nera_SAW_Question_Bank::mark_seen( (int) $run->user_id, wp_list_pluck( $swaps, 'old' ) );
 		}
 
@@ -3199,8 +3158,8 @@ class Nera_SAW_Run {
 					'user_id'        => (int) $run->user_id,
 					'slot_no'        => (int) $lapsed->slot_no,
 					'message'        => $recover
-						? sprintf( 'Lapsed question %d recovered on a full timer, %d question(s) swapped', (int) $lapsed->slot_no, count( $swaps ) )
-						: sprintf( 'Lapsed question %d scored as timed out, %d question swapped', (int) $lapsed->slot_no, count( $swaps ) ),
+						? sprintf( 'Lapsed question %d swapped and recovered on a full timer', (int) $lapsed->slot_no )
+						: sprintf( 'Lapsed question %d scored as timed out, the next question armed', (int) $lapsed->slot_no ),
 					'context'        => array(
 						'trigger'          => $count ? 'return' : 'late_answer',
 						'recovered'        => $recover,
@@ -3208,7 +3167,6 @@ class Nera_SAW_Run {
 						'restored_seconds' => 0,
 						'swapped'          => count( $swaps ),
 						'swaps'            => $swaps,
-						'swap_failed'      => $failed,
 					),
 				)
 			);

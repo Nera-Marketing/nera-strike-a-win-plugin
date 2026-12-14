@@ -48,7 +48,7 @@ class Nera_SAW_Constants {
 	const LATENCY_GRACE_SECONDS = 1.5;
 
 	/* ---------------------------------------------------------------------
-	 * Interrupted runs (ADR 0042). The question deadline is the only clock; the
+	 * Interrupted runs (ADR 0044). The question deadline is the only clock; the
 	 * resume window is how long a player has to come back, counted from the
 	 * question that ran out.
 	 * ------------------------------------------------------------------- */
