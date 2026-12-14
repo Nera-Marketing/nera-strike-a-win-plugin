@@ -24,8 +24,6 @@ $saw_val  = $saw_view['values'];
 
 do_action( 'woocommerce_before_customer_login_form' ); ?>
 
-<div class="saw-loginreg" id="customer_login">
-
 <?php if ( 'code' === $saw_view['step'] ) : ?>
 	<?php $saw_code = Nera_SAW_I18n::t( 'Verification code' ); ?>
 	<div class="saw-verify">
@@ -69,7 +67,7 @@ do_action( 'woocommerce_before_customer_login_form' ); ?>
 		}
 	};
 	?>
-	<form class="saw-join saw-loginreg__form" method="post" action="<?php echo esc_url( $saw_view['action'] ); ?>" novalidate>
+	<form class="saw-join" method="post" action="<?php echo esc_url( $saw_view['action'] ); ?>" novalidate>
 		<input type="hidden" name="saw_login_send" value="1">
 		<input type="hidden" name="_wpnonce" value="<?php echo esc_attr( $saw_view['nonce'] ); ?>">
 		<input type="hidden" name="saw_lang" value="<?php echo esc_attr( Nera_SAW_Language::current() ); ?>">
@@ -84,11 +82,11 @@ do_action( 'woocommerce_before_customer_login_form' ); ?>
 		<?php $saw_error( 'email' ); ?>
 
 		<?php if ( '' !== $saw_view['notice'] ) : ?>
-			<p class="saw-verify__note saw-loginreg__notice" role="status"><?php echo esc_html( $saw_view['notice'] ); ?></p>
+			<p class="saw-verify__note" role="status"><?php echo esc_html( $saw_view['notice'] ); ?></p>
 		<?php endif; ?>
 
 		<?php if ( $saw_view['new'] ) : ?>
-			<div class="saw-loginreg__register">
+			<div class="saw-join__register">
 				<?php do_action( 'woocommerce_register_form' ); ?>
 			</div>
 			<?php $saw_error( 'register' ); ?>
@@ -112,7 +110,5 @@ do_action( 'woocommerce_before_customer_login_form' ); ?>
 		<p class="saw-join__priv"><?php echo esc_html( Nera_SAW_I18n::t( 'We’ll email you a 6-digit code. Your details are used as described in our Privacy policy.' ) ); ?></p>
 	</form>
 <?php endif; ?>
-
-</div>
 
 <?php do_action( 'woocommerce_after_customer_login_form' ); ?>
