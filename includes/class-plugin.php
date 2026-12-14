@@ -92,6 +92,7 @@ class Nera_SAW_Plugin {
 
 		// Question CPT (translatable) — register in all contexts.
 		Nera_SAW_Question_CPT::init();
+		Nera_SAW_Question_Bank::init();
 		require_once $dir . 'class-ticket-award.php';
 		require_once $dir . 'class-run.php';
 		require_once $dir . 'class-rest.php';

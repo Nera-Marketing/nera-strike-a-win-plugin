@@ -18,6 +18,182 @@ defined( 'ABSPATH' ) || exit;
 class Nera_SAW_Question_Bank {
 
 	/**
+	 * Transient prefix for the bank depth of one competition (+ product ID).
+	 */
+	const BANK_DEPTH_CACHE = 'nera_saw_bank_depth_';
+
+	/**
+	 * Hooks.
+	 */
+	public static function init() {
+		// Any question saved, trashed or restored can change a level's depth.
+		add_action( 'save_post_' . Nera_SAW_Question_CPT::POST_TYPE, array( __CLASS__, 'clear_bank_depth_cache' ), 10, 0 );
+		add_action( 'deleted_post', array( __CLASS__, 'on_deleted_post' ), 10, 2 );
+	}
+
+	/**
+	 * Hard delete of a question: drop the cached bank depths.
+	 *
+	 * @param int          $post_id Post ID.
+	 * @param WP_Post|null $post    Post.
+	 */
+	public static function on_deleted_post( $post_id, $post = null ) {
+		$type = $post instanceof WP_Post ? $post->post_type : get_post_type( $post_id );
+		if ( Nera_SAW_Question_CPT::POST_TYPE === $type ) {
+			self::clear_bank_depth_cache();
+		}
+	}
+
+	/**
+	 * Delete the cached bank depth of every competition: those with runs and
+	 * every product marked as a Strike And Win competition.
+	 */
+	public static function clear_bank_depth_cache() {
+		global $wpdb;
+		$runs = Nera_SAW_Database::table( 'runs' );
+		$ids  = (array) $wpdb->get_col( "SELECT DISTINCT competition_id FROM {$runs}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$ids  = array_merge(
+			$ids,
+			get_posts(
+				array(
+					'post_type'      => 'product',
+					'post_status'    => 'any',
+					'fields'         => 'ids',
+					'posts_per_page' => -1,
+					'meta_key'       => Nera_SAW_Competition_Config::META_IS_COMP, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+					'meta_value'     => '1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+					'lang'           => '',
+				)
+			)
+		);
+		foreach ( array_unique( array_map( 'intval', $ids ) ) as $id ) {
+			if ( $id > 0 ) {
+				delete_transient( self::BANK_DEPTH_CACHE . $id );
+			}
+		}
+	}
+
+	/**
+	 * How deep each level's bank is for the players of one competition: one row
+	 * per level in its distribution and per language. A row is thin when a player
+	 * with runs on the competition has fewer unseen questions at that level than
+	 * one run draws there; players_thin counts them. Admin views only, cached.
+	 *
+	 * @param int $competition_id Product ID.
+	 * @return array[] Rows of level, label, lang, available, per_run, players_thin.
+	 */
+	public static function bank_depth( $competition_id ) {
+		global $wpdb;
+		$competition_id = (int) $competition_id;
+		$cache_key      = self::BANK_DEPTH_CACHE . $competition_id;
+		$cached         = get_transient( $cache_key );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+
+		$config       = Nera_SAW_Competition_Config::get( $competition_id );
+		$distribution = array_filter( array_map( 'intval', (array) ( $config['distribution'] ?? array() ) ) );
+		$cat_terms    = self::product_category_ids( $competition_id );
+		// Every language the site serves, including one whose bank is too short to be offered.
+		$langs   = Nera_SAW_Language::is_multilingual() ? Nera_SAW_Language::codes() : array( '' );
+		$runs    = Nera_SAW_Database::table( 'runs' );
+		$seen    = Nera_SAW_Database::table( 'question_seen' );
+		$players = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT user_id) FROM {$runs} WHERE competition_id = %d AND user_id > 0", $competition_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+
+		// A player only draws from the bank of the language their runs are in.
+		$lang_players = array();
+		foreach ( $langs as $lang ) {
+			$lang_players[ $lang ] = '' === $lang
+				? $players
+				: (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(DISTINCT user_id) FROM {$runs} WHERE competition_id = %d AND user_id > 0 AND language = %s", $competition_id, $lang ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		}
+
+		$rows = array();
+		foreach ( Nera_SAW_Constants::ladder() as $level ) {
+			$key = $level['key'];
+			if ( empty( $distribution[ $key ] ) ) {
+				continue;
+			}
+			$per_run = (int) $distribution[ $key ];
+			foreach ( $langs as $lang ) {
+				$ids       = self::level_ids( $key, $cat_terms, $lang );
+				$available = count( $ids );
+				$thin      = 0;
+				if ( $players > 0 ) {
+					$counts = array();
+					if ( $ids ) {
+						$counts = (array) $wpdb->get_col(
+							$wpdb->prepare(
+								"SELECT COUNT(*) FROM {$seen} WHERE question_id IN (" . implode( ',', $ids ) . ") AND user_id IN (SELECT DISTINCT user_id FROM {$runs} WHERE competition_id = %d AND user_id > 0) GROUP BY user_id", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+								$competition_id
+							)
+						);
+					}
+					foreach ( $counts as $n ) {
+						if ( $available - (int) $n < $per_run ) {
+							++$thin;
+						}
+					}
+					// Players with no seen rows here have the whole level unseen.
+					if ( $available < $per_run ) {
+						$thin += max( 0, $lang_players[ $lang ] - count( $counts ) );
+					}
+				}
+				$rows[] = array(
+					'level'        => $key,
+					'label'        => (string) $level['label'],
+					'lang'         => (string) $lang,
+					'available'    => $available,
+					'per_run'      => $per_run,
+					'players_thin' => $thin,
+				);
+			}
+		}
+
+		set_transient( $cache_key, $rows, 10 * MINUTE_IN_SECONDS );
+		return $rows;
+	}
+
+	/**
+	 * Every published question ID at a level, with the draw's filters.
+	 *
+	 * @param string $level_key Level.
+	 * @param int[]  $cat_terms product_cat term IDs (empty = any).
+	 * @param string $lang      Language code, or '' for the ambient scope.
+	 * @return int[]
+	 */
+	private static function level_ids( $level_key, array $cat_terms, $lang ) {
+		$args = array(
+			'post_type'      => Nera_SAW_Question_CPT::POST_TYPE,
+			'post_status'    => 'publish',
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+			'no_found_rows'  => true,
+			'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				array(
+					'key'   => Nera_SAW_Question_CPT::META_LEVEL,
+					'value' => $level_key,
+				),
+			),
+		);
+		if ( '' !== $lang ) {
+			$args['lang'] = sanitize_key( $lang );
+		}
+		if ( ! empty( $cat_terms ) ) {
+			$args['tax_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+				array(
+					'taxonomy' => 'product_cat',
+					'field'    => 'term_id',
+					'terms'    => array_map( 'intval', $cat_terms ),
+					'operator' => 'IN',
+				),
+			);
+		}
+		$q = new WP_Query( $args );
+		return array_map( 'intval', $q->posts );
+	}
+
+	/**
 	 * Create a question post from a data array (seeder / CSV import).
 	 *
 	 * @param array $data level_key, question_text, answers (list of { text,
@@ -132,6 +308,10 @@ class Nera_SAW_Question_Bank {
 		// Which is to say the ladder shape was there all along, and the shuffle below
 		// was the only thing destroying it. See ADR 0019.
 		$per_level = array(); // level_key => { ids: [...], reward: int }
+		// Read before the draw: a slot whose question is already in the ledger (or comes
+		// from the seen fallback, which only returns ledger questions) is a repeat, and
+		// the Report flags runs that score mostly on repeats.
+		$seen      = array_flip( self::seen_ids( (int) $user_id ) );
 		$bag       = array(); // one level_key entry per remaining question.
 		foreach ( Nera_SAW_Constants::ladder() as $level ) {
 			$key = $level['key'];
@@ -209,6 +389,7 @@ class Nera_SAW_Question_Bank {
 				'level_key'   => $key,
 				'question_id' => $qid,
 				'reward_base' => (int) $per_level[ $key ]['reward'],
+				'was_seen'    => isset( $seen[ $qid ] ) ? 1 : 0,
 			);
 		}
 
@@ -220,6 +401,43 @@ class Nera_SAW_Question_Bank {
 			'slots'     => $slots,
 			'exhausted' => $exhausted,
 		);
+	}
+
+	/**
+	 * One question for a level, to replace a slot's question on a resume.
+	 *
+	 * Unseen questions first; when the level has none left, a seen one, as
+	 * draw_for_run() falls back. Nothing is marked seen here: the caller does that
+	 * once the replacement is actually written.
+	 *
+	 * @param string $level_key      Level.
+	 * @param int    $competition_id Competition product ID (its categories scope the draw).
+	 * @param int    $user_id        Player.
+	 * @param int[]  $exclude        Question IDs that must not come back.
+	 * @param string $lang           The run's language, or '' for the ambient scope.
+	 * @return array{question_id:int, was_seen:int}|null Null when nothing is left to draw.
+	 */
+	public static function draw_replacement( $level_key, $competition_id, $user_id, array $exclude, $lang = '' ) {
+		$cat_terms = self::product_category_ids( (int) $competition_id );
+		$exclude   = array_map( 'intval', $exclude );
+		$lang      = sanitize_key( (string) $lang );
+
+		$ids = self::query_level( (string) $level_key, $cat_terms, (int) $user_id, 1, $exclude, false, $lang );
+		if ( $ids ) {
+			return array(
+				'question_id' => (int) $ids[0],
+				'was_seen'    => 0,
+			);
+		}
+		$ids = self::query_level( (string) $level_key, $cat_terms, (int) $user_id, 1, $exclude, true, $lang );
+		if ( $ids ) {
+			$seen = in_array( (int) $ids[0], self::seen_ids( (int) $user_id ), true );
+			return array(
+				'question_id' => (int) $ids[0],
+				'was_seen'    => $seen ? 1 : 0,
+			);
+		}
+		return null;
 	}
 
 	/**
@@ -435,5 +653,82 @@ class Nera_SAW_Question_Bank {
 			self::delete( (int) $id );
 		}
 		return count( $ids );
+	}
+
+	/**
+	 * The repeat flag rule: a run is flagged when at least `min_correct` repeated
+	 * questions were answered correctly and at least `min_ratio` of its repeats were.
+	 *
+	 * @return array{min_correct:int,min_ratio:float}
+	 */
+	public static function repeat_flag_rule() {
+		$rule = apply_filters(
+			'nera_saw_repeat_flag_rule',
+			array(
+				'min_correct' => 3,
+				'min_ratio'   => 0.8,
+			)
+		);
+		$rule = is_array( $rule ) ? $rule : array();
+		return array(
+			'min_correct' => max( 1, absint( $rule['min_correct'] ?? 3 ) ),
+			'min_ratio'   => min( 1.0, max( 0.0, (float) ( $rule['min_ratio'] ?? 0.8 ) ) ),
+		);
+	}
+
+	/**
+	 * Whether repeat counts meet the repeat flag rule.
+	 *
+	 * @param int $repeats Repeated slots.
+	 * @param int $correct Repeated slots answered correctly.
+	 * @return bool
+	 */
+	public static function repeat_flagged( $repeats, $correct ) {
+		$rule    = self::repeat_flag_rule();
+		$repeats = (int) $repeats;
+		$correct = (int) $correct;
+		return $repeats > 0 && $correct >= $rule['min_correct'] && $correct / $repeats >= $rule['min_ratio'];
+	}
+
+	/**
+	 * Repeat counts for several runs in one query.
+	 *
+	 * @param int[] $run_ids Run IDs.
+	 * @return array<int,array{repeats:int,correct:int}> Keyed by run ID; runs without repeats are absent.
+	 */
+	public static function repeat_counts( array $run_ids ) {
+		global $wpdb;
+		$run_ids = array_values( array_filter( array_map( 'intval', $run_ids ) ) );
+		if ( empty( $run_ids ) ) {
+			return array();
+		}
+		$table = Nera_SAW_Database::table( 'run_slots' );
+		$in    = implode( ',', array_fill( 0, count( $run_ids ), '%d' ) );
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT run_id, COUNT(*) AS repeats, COALESCE(SUM(is_correct = 1), 0) AS correct FROM {$table} WHERE was_seen = 1 AND run_id IN ({$in}) GROUP BY run_id", $run_ids ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$out   = array();
+		foreach ( (array) $rows as $r ) {
+			$out[ (int) $r->run_id ] = array(
+				'repeats' => (int) $r->repeats,
+				'correct' => (int) $r->correct,
+			);
+		}
+		return $out;
+	}
+
+	/**
+	 * Repeat stats for one run.
+	 *
+	 * @param int $run_id Run ID.
+	 * @return array{repeats:int,correct:int,flagged:bool}
+	 */
+	public static function repeat_stats( $run_id ) {
+		$counts  = self::repeat_counts( array( (int) $run_id ) );
+		$repeats = isset( $counts[ (int) $run_id ] ) ? $counts[ (int) $run_id ]['repeats'] : 0;
+		$correct = isset( $counts[ (int) $run_id ] ) ? $counts[ (int) $run_id ]['correct'] : 0;
+		return array(
+			'repeats' => $repeats,
+			'correct' => $correct,
+			'flagged' => self::repeat_flagged( $repeats, $correct ),
+		);
 	}
 }

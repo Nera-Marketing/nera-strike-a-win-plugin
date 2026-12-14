@@ -401,6 +401,7 @@ class Nera_SAW_Question_Import_Admin {
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
 		}
+		Nera_SAW_Question_Bank::clear_bank_depth_cache();
 		wp_send_json_success( $result );
 	}
 
@@ -416,6 +417,7 @@ class Nera_SAW_Question_Import_Admin {
 		if ( is_wp_error( $result ) ) {
 			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
 		}
+		Nera_SAW_Question_Bank::clear_bank_depth_cache();
 		wp_send_json_success( $result );
 	}
 

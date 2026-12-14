@@ -26,7 +26,7 @@ defined( 'ABSPATH' ) || exit;
  */
 class Nera_SAW_Database {
 
-	const DB_VERSION = '0.10.0';
+	const DB_VERSION = '0.13.0';
 	const OPTION_KEY = 'nera_saw_db_version';
 
 	/**
@@ -114,12 +114,15 @@ CREATE TABLE {$runs} (
   spins_confirmed int(10) unsigned NOT NULL DEFAULT 0,
   max_possible_spins int(10) unsigned NOT NULL DEFAULT 0,
   end_reason varchar(16) NOT NULL DEFAULT '',
+  errored_by varchar(16) NOT NULL DEFAULT '',
   seed_batch_id varchar(64) DEFAULT NULL,
   created_at datetime NOT NULL,
   started_at datetime DEFAULT NULL,
   finalized_at datetime DEFAULT NULL,
   expires_at datetime DEFAULT NULL,
   last_seen_at datetime DEFAULT NULL,
+  resume_count int(10) unsigned NOT NULL DEFAULT 0,
+  resumed_seconds int(10) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   KEY user_id (user_id),
   KEY competition_id (competition_id),
@@ -148,6 +151,7 @@ CREATE TABLE {$run_slots} (
   chosen_text text DEFAULT NULL,
   correct_text text DEFAULT NULL,
   awarded_numbers longtext DEFAULT NULL,
+  was_seen tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   UNIQUE KEY run_slot (run_id, slot_no),
   KEY question_id (question_id)

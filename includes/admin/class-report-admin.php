@@ -48,6 +48,23 @@ class Nera_SAW_Report_Admin {
 	}
 
 	/**
+	 * "Self-reported · this player: n" for a run its player's client closed as
+	 * errored, n being that player's count of such runs (cached per request).
+	 *
+	 * @param object $run Run row.
+	 * @return string
+	 */
+	public static function self_reported_label( $run ) {
+		static $counts = array();
+		$uid = (int) $run->user_id;
+		if ( ! isset( $counts[ $uid ] ) ) {
+			$counts[ $uid ] = Nera_SAW_Run::self_reported_count( $uid );
+		}
+		/* translators: %d: how many of this player's runs their own client closed as errored */
+		return sprintf( __( 'Self-reported · this player: %d', 'nera-strikeawin' ), $counts[ $uid ] );
+	}
+
+	/**
 	 * Nonce'd Restore URL for a run.
 	 *
 	 * @param int $competition_id Competition ID.
@@ -349,6 +366,8 @@ class Nera_SAW_Report_Admin {
 		self::stat( __( 'Games run', 'nera-strikeawin' ), number_format_i18n( $games ) );
 		echo '</div>';
 
+		Nera_SAW_Competition_Admin::bank_depth_notices( $competition_id );
+
 		require_once ABSPATH . 'wp-admin/includes/class-wp-list-table.php';
 		require_once NERA_SAW_PLUGIN_DIR . 'includes/admin/class-runs-list-table.php';
 		$table = new Nera_SAW_Runs_List_Table( $competition_id );
@@ -356,6 +375,15 @@ class Nera_SAW_Report_Admin {
 
 		echo '<div class="saw-card">';
 		echo '<h2 class="saw-card__head">' . esc_html__( 'Quiz submissions', 'nera-strikeawin' ) . '</h2>';
+		$rule = Nera_SAW_Question_Bank::repeat_flag_rule();
+		echo '<p class="saw-muted">' . esc_html(
+			sprintf(
+				/* translators: 1: minimum correct repeats, 2: minimum share of repeats correct, in percent. */
+				__( 'Repeats: a run is flagged when at least %1$d repeated questions are answered correctly and at least %2$d%% of its repeats are correct.', 'nera-strikeawin' ),
+				$rule['min_correct'],
+				(int) round( $rule['min_ratio'] * 100 )
+			)
+		) . '</p>';
 		echo '<form method="get">';
 		echo '<input type="hidden" name="page" value="' . esc_attr( self::SLUG ) . '">';
 		echo '<input type="hidden" name="competition" value="' . (int) $competition_id . '">';
@@ -388,7 +416,13 @@ class Nera_SAW_Report_Admin {
 		$slots = self::backfill_slot_numbers( $slots, $run );
 
 		$answered   = 0;
+		$repeats    = 0;
+		$rep_right  = 0;
 		foreach ( $slots as $s ) {
+			if ( ! empty( $s->was_seen ) ) {
+				$repeats++;
+				$rep_right += $s->is_correct ? 1 : 0;
+			}
 			list( $s->chosen_text, $s->correct_text ) = self::answer_texts( $s );
 			if ( null !== $s->chosen_text && '' !== (string) $s->chosen_text ) {
 				$answered++;
@@ -416,6 +450,9 @@ class Nera_SAW_Report_Admin {
 		if ( self::is_restorable( $run ) ) {
 			echo '<div class="notice notice-warning inline" style="margin:0 0 14px"><p>';
 			echo '<span class="saw-pill saw-pill--red" style="margin-right:8px">' . esc_html__( 'Errored', 'nera-strikeawin' ) . '</span>';
+			if ( 'client' === (string) $run->errored_by ) {
+				echo '<span class="saw-pill saw-pill--orange" style="margin-right:8px">' . esc_html( self::self_reported_label( $run ) ) . '</span>';
+			}
 			echo esc_html__( 'This run got stuck mid-quiz through an error (not a deliberate leave). Restoring returns the run to the player and voids this stuck run.', 'nera-strikeawin' );
 			echo ' <a class="button button-primary" style="margin-left:8px" href="' . esc_url( self::restore_url( $competition_id, $run_id ) ) . '"';
 			echo ' onclick="return confirm(\'' . esc_js( __( 'Restore this run? The player gets their run back and this stuck run is voided.', 'nera-strikeawin' ) ) . '\');">';
@@ -424,6 +461,9 @@ class Nera_SAW_Report_Admin {
 		} elseif ( 'voided' === (string) $run->status ) {
 			echo '<div class="notice notice-info inline" style="margin:0 0 14px"><p>';
 			echo '<span class="saw-pill saw-pill--expired" style="margin-right:8px">' . esc_html__( 'Voided', 'nera-strikeawin' ) . '</span>';
+			if ( 'client' === (string) $run->errored_by ) {
+				echo '<span class="saw-pill saw-pill--orange" style="margin-right:8px">' . esc_html( self::self_reported_label( $run ) ) . '</span>';
+			}
 			echo esc_html__( 'This run was restored: the run was returned to the player and this record voided.', 'nera-strikeawin' );
 			echo '</p></div>';
 		}
@@ -433,6 +473,14 @@ class Nera_SAW_Report_Admin {
 		self::stat( __( 'Answered', 'nera-strikeawin' ), (int) $answered . ' / ' . (int) $total, 'green' );
 		self::stat( __( 'Unanswered', 'nera-strikeawin' ), (int) $unanswered . ' / ' . (int) $total, 'red' );
 		self::stat( __( 'Tier', 'nera-strikeawin' ), '' !== $tier_label ? $tier_label : '—', 'blue' );
+		$resumes = isset( $run->resume_count ) ? (int) $run->resume_count : 0;
+		if ( $resumes > 0 ) {
+			$given = (int) $run->resumed_seconds;
+			$value = $resumes . '×' . ( $given > 0 ? ' · ' . $given . 's' : '' );
+			self::stat( __( 'Resumed', 'nera-strikeawin' ), $value, 'amber' );
+		}
+		/* translators: 1: repeated questions, 2: repeated questions answered correctly. */
+		self::stat( __( 'Repeats', 'nera-strikeawin' ), sprintf( __( '%1$d · correct %2$d', 'nera-strikeawin' ), $repeats, $rep_right ), Nera_SAW_Question_Bank::repeat_flagged( $repeats, $rep_right ) ? 'red' : '' );
 		echo '</div>';
 
 		echo '<div class="saw-card">';
@@ -455,6 +503,9 @@ class Nera_SAW_Report_Admin {
 				echo '<a href="' . esc_url( $editlnk ) . '" target="_blank">' . esc_html( $qtext ) . '</a>';
 			} else {
 				echo esc_html( $qtext );
+			}
+			if ( ! empty( $s->was_seen ) ) {
+				echo ' <span class="saw-pill saw-pill--orange" style="margin-left:8px">' . esc_html__( 'Repeat', 'nera-strikeawin' ) . '</span>';
 			}
 			echo '</div>';
 
@@ -687,8 +738,8 @@ class Nera_SAW_Report_Admin {
 	}
 
 	/**
-	 * A slot's chosen and correct answer text. Slots completed through submit-all
-	 * before it stored the texts hold only chosen_index, so the texts are read
+	 * A slot's chosen and correct answer text. Slots completed before the chosen
+	 * and correct texts were stored hold only chosen_index, so the texts are read
 	 * from the slot's question snapshot.
 	 *
 	 * @param object $s Slot row.

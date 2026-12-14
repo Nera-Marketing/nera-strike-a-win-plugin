@@ -46,20 +46,27 @@ async function request( path, method = 'GET', body, timeoutMs = REQUEST_TIMEOUT_
 		const err = new Error( ( data && data.message ) || 'Request failed.' );
 		err.code = ( data && data.code ) || '';
 		err.status = res.status;
+		err.data = ( data && data.data ) || null;
 		throw err;
 	}
 	return data;
 }
 
 export const api = {
-	startRun( competitionId, tier, startToken, language ) {
-		return request( '/run/start', 'POST', { competition_id: competitionId, tier, start_token: startToken, language: language || '' } );
+	// resume: "Continue your run" - the server picks up a run and never starts one.
+	startRun( competitionId, tier, startToken, language, resume ) {
+		const body = { competition_id: competitionId, tier, start_token: startToken, language: language || '' };
+		if ( resume ) {
+			body.resume = 1;
+		}
+		return request( '/run/start', 'POST', body );
 	},
 	getSlot( runId, slotNo ) {
 		return request( `/run/${ runId }/slot/${ slotNo }` );
 	},
-	answer( runId, slotNo, option ) {
-		return request( `/run/${ runId }/answer`, 'POST', { slot: slotNo, option } );
+	// qkey names the question the page showed; the server refuses the answer if the slot holds another.
+	answer( runId, slotNo, option, qkey ) {
+		return request( `/run/${ runId }/answer`, 'POST', { slot: slotNo, option, qkey: qkey || '' } );
 	},
 	// Minting can be heavy (creates every earned LFW ticket + confirm + email),
 	// so allow a longer window than the interactive quiz steps before treating it
@@ -72,25 +79,13 @@ export const api = {
 	abandonRun( runId ) {
 		return request( `/run/${ runId }/abandon`, 'POST', {}, 60000 );
 	},
-	// The client is still here — checked once, when a backgrounded tab regains
-	// focus, not on a timer (App.vue's checkAfterReturn()). The server derives
-	// "interrupted"/"held" from how stale last_seen_at already is by then.
-	heartbeat( runId ) {
-		return request( `/run/${ runId }/heartbeat`, 'POST', {}, 8000 );
-	},
-	// Pick an interrupted run back up.
+	// Pick a run back up after its live question lapsed (App.vue's syncAfterReturn()).
 	resumeRun( runId ) {
 		return request( `/run/${ runId }/resume`, 'POST', {} );
 	},
 	// The public link for a finished run: the same link on every call for this run.
 	shareRun( runId ) {
 		return request( `/run/${ runId }/share`, 'POST', {} );
-	},
-	// EXPERIMENTAL: one call at the very end instead of one /answer per question.
-	// See Nera_SAW_Run::submit_all_experimental()'s docblock for the security
-	// tradeoff this reopens (answer key visible to the client before answering).
-	submitAll( runId, answers ) {
-		return request( `/run/${ runId }/submit-all`, 'POST', { answers }, 60000 );
 	},
 	// Best-effort client diagnostic report (error or stalled request). Fire-and-
 	// forget: never throws, never blocks gameplay. Feeds the server Quiz Log.
@@ -126,15 +121,10 @@ export const api = {
 	},
 };
 
-// localStorage progress for the run in hand, one entry per competition:
-// { run_id, answers: [{ slot_no, chosen_index }], spins, next_slot }.
-//
-// The quiz runs and scores in the browser and sends its answers once, at the end, so
-// nothing here is a network sync: it is what lets "Continue your run" put the player
-// back on the question they were on, with the answers they had already given. It never
-// holds questions, the answer key or timings. The server still scores the final
-// answers itself, so editing this can only change which answers are sent, which a
-// player can already do with the final request.
+// The run in hand, one localStorage entry per competition: { run_id }. Each answer is
+// committed to the server as it is given, so "Continue your run" takes the answered
+// questions and the next one from the server; this holds no answers, questions or
+// timings.
 export const breadcrumb = {
 	key( competitionId ) {
 		return `saw_run_${ competitionId }`;

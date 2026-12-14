@@ -2150,7 +2150,7 @@ class Nera_SAW_Seeder {
 			'_regular_price'                      => $price,
 			'_price'                              => $price,
 			'_lty_ticket_generation_type'         => '1', // automatic.
-			'_lty_ticket_number_type'             => '1', // sequential (matches tester).
+			'_lty_ticket_number_type'             => '1', // in-order numbers here, not Lottery's "Random" label (ADR 0043).
 			'_lty_ticket_sequential_start_number' => '1',
 			'_lty_ticket_shuffled_start_number'   => '1',
 			'_lty_ticket_start_number'            => '1',

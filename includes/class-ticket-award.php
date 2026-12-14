@@ -626,14 +626,80 @@ class Nera_SAW_Ticket_Award {
 	}
 
 	/**
-	 * Pick `$count` random available ticket numbers from the product's pool.
-	 * available = full pool − placed − held.
+	 * Pick `$count` available ticket numbers from the product's range.
+	 * available = range − placed − held.
+	 *
+	 * Lottery's get_ticket_numbers_based_on_start_number() formats every number in
+	 * the range, about ten filter calls each, so a 100,000-number competition spent
+	 * seconds of a run's finalize building a list it then threw almost all of away.
+	 * Only the numbers actually checked are formatted here, through Lottery's own
+	 * format_automatic_ticket_number(), so the numbers look the same as before.
+	 * Random picks draw positions and fall back to the full list when the range is
+	 * too full to hit free numbers quickly.
 	 *
 	 * @param WC_Product $product Lottery product.
 	 * @param int        $count   How many.
 	 * @return string[]
 	 */
 	private static function pick_numbers( $product, $count ) {
+		$count  = (int) $count;
+		$placed = method_exists( $product, 'get_placed_tickets' ) ? (array) $product->get_placed_tickets( true ) : array();
+		$held   = (array) get_post_meta( $product->get_id(), '_lty_hold_tickets', true );
+		$used   = array_fill_keys( array_map( 'strval', array_merge( $placed, $held ) ), true );
+
+		$number_type = (string) get_post_meta( $product->get_id(), '_lty_ticket_number_type', true );
+
+		if ( $count > 0
+			&& method_exists( $product, 'format_automatic_ticket_number' )
+			&& method_exists( $product, 'get_automatic_ticket_start_number' )
+			&& method_exists( $product, 'get_lty_maximum_tickets' ) ) {
+			// Same range as Lottery's own list: the raw start, not cast, so a padded start formats as it does there.
+			$start = $product->get_automatic_ticket_start_number();
+			$end   = absint( $product->get_lty_maximum_tickets() + $start - 1 );
+
+			if ( (int) $start <= $end ) {
+				$picked = array();
+
+				// Type "1" picks the lowest free numbers in order, although Lottery labels "1" Random (ADR 0043).
+				if ( '1' === $number_type ) {
+					for ( $i = $start; $i <= $end && count( $picked ) < $count; $i++ ) {
+						$n = (string) $product->format_automatic_ticket_number( $i );
+						if ( ! isset( $used[ $n ] ) && ! isset( $picked[ $n ] ) ) {
+							$picked[ $n ] = true;
+						}
+					}
+					return array_map( 'strval', array_keys( $picked ) );
+				}
+
+				$misses = 50 * $count + 50;
+				while ( count( $picked ) < $count && $misses > 0 ) {
+					$n = (string) $product->format_automatic_ticket_number( random_int( (int) $start, $end ) );
+					if ( isset( $used[ $n ] ) || isset( $picked[ $n ] ) ) {
+						--$misses;
+						continue;
+					}
+					$picked[ $n ] = true;
+				}
+				if ( count( $picked ) === $count ) {
+					return array_map( 'strval', array_keys( $picked ) );
+				}
+			}
+		}
+
+		return self::pick_from_full_list( $product, $count, $used, $number_type );
+	}
+
+	/**
+	 * Pick from the whole formatted list: used when the product can't format single
+	 * numbers, the range is empty, or a random pick kept missing.
+	 *
+	 * @param WC_Product $product     Lottery product.
+	 * @param int        $count       How many.
+	 * @param array      $used        Placed and held numbers as keys.
+	 * @param string     $number_type _lty_ticket_number_type.
+	 * @return string[]
+	 */
+	private static function pick_from_full_list( $product, $count, $used, $number_type ) {
 		$pool = array();
 		if ( method_exists( $product, 'get_ticket_numbers_based_on_start_number' ) ) {
 			$pool = (array) $product->get_ticket_numbers_based_on_start_number();
@@ -647,10 +713,6 @@ class Nera_SAW_Ticket_Award {
 			}
 		}
 
-		$placed = method_exists( $product, 'get_placed_tickets' ) ? (array) $product->get_placed_tickets( true ) : array();
-		$held   = (array) get_post_meta( $product->get_id(), '_lty_hold_tickets', true );
-		$used   = array_fill_keys( array_map( 'strval', array_merge( $placed, $held ) ), true );
-
 		$available = array_values(
 			array_filter(
 				array_map( 'strval', $pool ),
@@ -663,7 +725,6 @@ class Nera_SAW_Ticket_Award {
 			return array();
 		}
 
-		$number_type = (string) get_post_meta( $product->get_id(), '_lty_ticket_number_type', true );
 		if ( '1' !== $number_type ) {
 			shuffle( $available );
 		}

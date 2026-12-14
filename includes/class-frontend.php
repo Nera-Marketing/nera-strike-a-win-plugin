@@ -258,13 +258,7 @@ class Nera_SAW_Frontend {
 			'showAnswerFeedback' => $feedback_on ? 1 : 0,
 			'timerWarnSeconds'   => Nera_SAW_Constants::timer_warn_seconds(),
 			'feedbackSeconds'    => Nera_SAW_Constants::feedback_seconds(),
-			// Interrupted runs (ADR 0030). The client no longer pings on a timer —
-			// see App.vue's checkAfterReturn() — so this only decides what a
-			// backgrounded-then-foregrounded tab means: under 'resume' it may offer
-			// Resume; under 'close' a real gap always abandons.
-			'resumePolicy'       => Nera_SAW_Mode::allows_resume() ? 'resume' : 'close',
-			// Seconds between the small "still here" pings while a run is on screen; 0 = none.
-			'heartbeatSeconds'   => Nera_SAW_Constants::heartbeat_seconds(),
+			'latencyGrace'       => Nera_SAW_Constants::LATENCY_GRACE_SECONDS,
 			'playableLanguages'  => $languages,
 			'languageNames'      => $language_names,
 			// Pre-run stage header data — see the comment above where these are
@@ -305,7 +299,6 @@ class Nera_SAW_Frontend {
 				'viewCompetition'    => Nera_SAW_I18n::t( 'View competition' ),
 				'playAgain'          => __( 'Play again', 'nera-strikeawin' ),
 				'selectAnswer'       => __( 'Choose an answer, then confirm to lock it in.', 'nera-strikeawin' ),
-				'checkingAnswer'     => __( 'Checking…', 'nera-strikeawin' ),
 				// "Next question ({s})" — the client's supplied Russian packs the
 				// countdown into the same sentence as the label, so the seconds
 				// are substituted in by App.vue via fmt() instead of appended
@@ -377,6 +370,7 @@ class Nera_SAW_Frontend {
 				'feedbackRight'      => Nera_SAW_I18n::n_template( 'Right: +{k} ticket', 'Right: +{k} tickets' ),
 				'feedbackWrong'      => Nera_SAW_I18n::t( 'Wrong: 0 tickets' ),
 				'feedbackTimeout'    => Nera_SAW_I18n::t( 'Time’s up: 0 tickets' ),
+				'checkingAnswer'     => Nera_SAW_I18n::t( 'Checking your answer' ),
 				// Pre-run fallback only now (see stagePillLabel in App.vue) — the
 				// in-game stage bar pill and stage-break subtitle read the server's
 				// own combined, plural-aware sentence instead (slot.stage_label /
@@ -636,9 +630,9 @@ class Nera_SAW_Frontend {
 			$runs  = (int) $row['total'];
 			$live  = isset( $live_runs[ (int) $competition_id ] ) ? $live_runs[ (int) $competition_id ]['state'] : 'none';
 
-			if ( 'live' === $live || 'held' === $live ) {
+			if ( 'live' === $live ) {
 				$runs_text = __( 'Run in progress', 'nera-strikeawin' );
-				$cta_text  = Nera_SAW_Mode::allows_resume() ? __( 'Continue your run', 'nera-strikeawin' ) : __( 'Open', 'nera-strikeawin' );
+				$cta_text  = __( 'Continue your run', 'nera-strikeawin' );
 			} elseif ( 'closed' === $live ) {
 				$runs_text = __( 'Last run interrupted and closed', 'nera-strikeawin' );
 				$cta_text  = __( 'Open', 'nera-strikeawin' );

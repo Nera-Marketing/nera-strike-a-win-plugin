@@ -176,15 +176,25 @@ const spinsFinal = ref( null );
 const runIndex = ref( 1 );
 const runTotal = ref( 1 );
 
-// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): the
-// run-wide timer (CMS config, not per-run state) and the XOR seed Start/Resume
-// send once, plus the answers accumulated locally and reported in a single
-// submit-all call at the end instead of one /answer call per question.
+// The run-wide timer Start/Resume send (CMS config): the most a question's countdown shows.
 const timerSeconds = ref( 0 );
-const obfuscationSeed = ref( 0 );
-const experimentalAnswers = [];
+// The server's verdict per answered slot (slot_no: true when right), for the ladder chips.
+const scoredSlots = ref( {} );
+// Answers go to the server one at a time, in order: the server starts slot N+1's clock
+// only once N is scored, so N+1's answer must never overtake N's (ADR 0041).
+let answerChain = Promise.resolve();
+// A commit failed while the quiz had already moved on (answer feedback off): the
+// queued answers are dropped and Try again picks the run up from the server.
+let commitBroken = false;
+// Bumped when the server refuses an answer for a swapped question: answers queued
+// behind it were tapped on the page the server just corrected, so they are dropped.
+let answerGen = 0;
+// /complete, sent as soon as the last answer is scored, so minting runs during the last reveal.
+let completeRequest = null;
 
 const selectedAnswer = ref( null );
+const checking = ref( false ); // the verdict has taken over 150 ms: the waiting dot shows
+let checkingTimer = 0;
 const submitting = ref( false ); // answer POST in flight (reveal can't paint until it lands).
 const revealCorrectIndex = ref( -1 ); // -1 = nothing to reveal (unusable snapshot).
 const revealSecondsLeft = ref( 0 );
@@ -238,23 +248,67 @@ const slotContentCache = new Map();
 // The ladder chips: every slot's reward (already times the tier multiplier) and
 // its obfuscated key, in slot order. Reactive copy of the cache, which is not.
 const ladderSlots = ref( [] );
+// Start/Resume send the question text for the live slot and the next one only; each
+// answer reply brings the one after (ahead). Entries merge, so the ladder-only entry
+// from a later Start never wipes text already held.
+const contentWaiters = new Map();
 function cacheSlotContent( slots ) {
 	if ( ! Array.isArray( slots ) ) {
 		return;
 	}
 	for ( const entry of slots ) {
 		if ( entry && Number.isInteger( entry.slot_no ) ) {
-			slotContentCache.set( entry.slot_no, entry );
+			const merged = { ...( slotContentCache.get( entry.slot_no ) || {} ), ...entry };
+			slotContentCache.set( entry.slot_no, merged );
+			const waiter = contentWaiters.get( entry.slot_no );
+			if ( waiter && 'question' in merged ) {
+				contentWaiters.delete( entry.slot_no );
+				waiter.resolve();
+			}
 		}
 	}
 	ladderSlots.value = [ ...slotContentCache.values() ]
 		.sort( ( a, b ) => a.slot_no - b.slot_no )
-		.map( ( e ) => ( { slot_no: e.slot_no, reward: Number( e.reward ) || 0, key: e.answer_key } ) );
+		.map( ( e ) => ( { slot_no: e.slot_no, reward: Number( e.reward ) || 0 } ) );
 }
 
-// How many answers experimentalAnswers holds; a plain array is not reactive, so
-// every change to it sets this too.
+// Resolves once the slot's question text is held.
+function slotContentReady( slotNo ) {
+	const cached = slotContentCache.get( slotNo );
+	if ( cached && 'question' in cached ) {
+		return Promise.resolve();
+	}
+	let waiter = contentWaiters.get( slotNo );
+	if ( ! waiter ) {
+		waiter = {};
+		waiter.promise = new Promise( ( resolve ) => {
+			waiter.resolve = resolve;
+		} );
+		contentWaiters.set( slotNo, waiter );
+	}
+	return waiter.promise;
+}
+
+// How many questions have been answered (sent or scored).
 const answeredCount = ref( 0 );
+
+// Start/Resume: what the server already scored on this run.
+function applyAnswered( list ) {
+	const verdicts = {};
+	for ( const a of Array.isArray( list ) ? list : [] ) {
+		if ( a && Number.isInteger( a.slot_no ) ) {
+			verdicts[ a.slot_no ] = !! a.correct;
+		}
+	}
+	scoredSlots.value = verdicts;
+	answeredCount.value = Object.keys( verdicts ).length;
+}
+
+function markScored( result ) {
+	if ( result && result.slot_no ) {
+		scoredSlots.value = { ...scoredSlots.value, [ result.slot_no ]: !! result.correct };
+	}
+}
 
 // The chip answered right just before the current question loaded pops once (is-just).
 // Set from submit() and handed over when the next slot loads, so a resumed run or a
@@ -263,16 +317,14 @@ const justSlot = ref( null );
 let pendingJust = null;
 
 // One chip per question: answered right (is-ok), answered wrong or timed out
-// (is-no), the current one (is-cur), later ones plain. Built from the answers
-// themselves, so a resumed run (answers restored, no per-question results)
-// shows the same chips as one played straight through.
+// (is-no), the current one (is-cur), later ones plain. Built from the server's
+// verdicts, so a resumed run shows the same chips as one played straight through.
 const ladderChips = computed( () => {
-	const chosen = new Map( experimentalAnswers.slice( 0, answeredCount.value ).map( ( a ) => [ a.slot_no, a.chosen_index ] ) );
+	const verdicts = scoredSlots.value;
 	return ladderSlots.value.map( ( s ) => {
 		let state = '';
-		if ( chosen.has( s.slot_no ) ) {
-			const pick = chosen.get( s.slot_no );
-			state = -1 !== pick && pick === ( s.key ^ obfuscationSeed.value ) ? 'is-ok' : 'is-no';
+		if ( s.slot_no in verdicts ) {
+			state = verdicts[ s.slot_no ] ? 'is-ok' : 'is-no';
 		} else if ( s.slot_no === slot.slot_no ) {
 			state = 'is-cur';
 		}
@@ -341,9 +393,8 @@ async function abandonOnce() {
 // reload); pagehide (not beforeunload) so a cancelled native prompt never acts
 // on a run the player stayed on. Always a deliberate leave now, under either
 // policy — a page that is gone has nowhere left to show a Resume prompt to,
-// so there is nothing to hold for (see onVisibilityChange()/checkAfterReturn()
-// for the interruption this used to also cover: backgrounding the tab, which
-// is not the page going away).
+// so there is nothing to hold for (a backgrounded tab, which is not the page
+// going away, is syncAfterReturn()'s).
 function onPageHide() {
 	if ( abandonSent || ! runId.value || ! shouldBlockLeave() ) {
 		return;
@@ -352,113 +403,125 @@ function onPageHide() {
 	api.abandonBeacon( runId.value );
 }
 
-/* --- Interruption detection -------------------------------------------------
- * No periodic ping. The server learns a player may have been interrupted only
- * from real events — tab backgrounded then foregrounded again — checked once,
- * on return, rather than guessed at on a timer while nothing may have
- * happened at all. Losing network (`offline`) and a hard crash get no
- * client-side handling of their own; both fall through to the server's own
- * wall-clock sweep (finalize_stale()), exactly as an undetected drop always
- * has. See the grilling session this design came out of for why: any
- * periodic heartbeat short enough to matter against a 10-second question
- * timer stopped being worth its own request volume, and every attempt to
- * detect an interruption from client-held state (localStorage, the client's
- * own clock) can be defeated by a player who simply changes their system
- * clock — only the server's clock is not the player's to set.
+/* --- Interruption ----------------------------------------------------------
+ * No ping. The server's question deadline is the only clock (ADR 0042): a
+ * player who comes back to a live question past its deadline finds it scored as
+ * a timeout, the question sent ahead swapped and the next one on a full timer.
+ * The countdown is a 1 s interval that a frozen or backgrounded tab stops, so on
+ * a tab return the time left is recomputed from the wall clock (display only):
+ * inside the deadline the countdown is corrected and nothing is sent; past the
+ * deadline and its grace the page asks the server once (/resume) and paints the
+ * reply. Only the server decides what lapsed; a wrong device clock at worst
+ * sends one /resume that changes nothing, or falls back to the late answer.
  * ------------------------------------------------------------------------- */
-const resumePolicy = ( window.NeraSAW && window.NeraSAW.resumePolicy ) || 'resume';
+// Seconds the server accepts past a deadline (Nera_SAW_Constants::LATENCY_GRACE_SECONDS).
+const LATENCY_GRACE_FALLBACK = 1.5;
+const LATENCY_GRACE = ( () => {
+	const n = parseFloat( window.NeraSAW && window.NeraSAW.latencyGrace );
+	return Number.isFinite( n ) && n >= 0 ? n : LATENCY_GRACE_FALLBACK;
+} )();
 
-// A small "still here" ping while a run is on screen. The quiz still runs and scores
-// in the browser and sends its answers once, at the end; this carries nothing but the
-// run id and only lets the server tell a player who is here from one who has gone.
-// One request in flight at a time, and never queued behind a slow one.
-const heartbeatSeconds = Number( ( window.NeraSAW && window.NeraSAW.heartbeatSeconds ) || 0 );
-let pingTimer = null;
-let pingInFlight = false;
-
-async function pingOnce() {
-	if ( pingInFlight || ! runId.value || ! quizSessionActive ) {
+// The server's last reading of a slot's clock, against the wall clock: performance.now()
+// and the interval both stall with a frozen page, Date.now() does not.
+let serverClock = null;
+function noteServerClock( slotNo, secondsLeft, at ) {
+	if ( ! slotNo || null === secondsLeft || undefined === secondsLeft ) {
 		return;
 	}
-	pingInFlight = true;
-	try {
-		const r = await api.heartbeat( runId.value );
-		// The server saw a gap (a long network stall, a sleeping laptop): handle it the
-		// way a tab regaining focus is handled.
-		if ( r && ( r.held || r.errored ) ) {
-			pingInFlight = false;
-			stopPing();
-			await checkAfterReturn();
-		}
-	} catch ( e ) {
-		// A missed ping is not an error: the next one tries again.
-	} finally {
-		pingInFlight = false;
-	}
+	const age = at ? performance.now() - at : 0;
+	serverClock = { slot: slotNo, left: Number( secondsLeft ), wallAt: Date.now() - age };
 }
 
-function startPing() {
-	if ( pingTimer || heartbeatSeconds < 1 || typeof window === 'undefined' ) {
-		return;
-	}
-	pingTimer = window.setInterval( pingOnce, heartbeatSeconds * 1000 );
+// Seconds left on the slot of the last reading, by the wall clock (negative once lapsed).
+function wallSecondsLeft() {
+	return serverClock ? serverClock.left - ( Date.now() - serverClock.wallAt ) / 1000 : null;
 }
 
-function stopPing() {
-	if ( pingTimer ) {
-		window.clearInterval( pingTimer );
-		pingTimer = null;
-	}
-}
-
-// Resume the run and carry on from the screen the player is on: the question keeps the
-// seconds it has left and a reveal its hold (onLeaveStay()). Reloading the slot here would
-// put an answered question back on screen, or give a live one a fresh full timer.
+// The live question lapsed while the page was away: the server settles it and the page
+// paints the question it is on, on the clock the reply gives it. One request at a time.
+let resumeInFlight = false;
 async function resumeThen() {
+	if ( resumeInFlight || ! runId.value ) {
+		return;
+	}
+	resumeInFlight = true;
+	locked.value = true;
+	clearTicker();
+	clearHold();
+	let reply;
 	try {
-		await api.resumeRun( runId.value );
+		reply = await api.resumeRun( runId.value );
 	} catch ( e ) {
+		resumeInFlight = false;
 		return fail( e );
 	}
-	startPing();
+	resumeInFlight = false;
+	paintRunState( reply, performance.now() );
 }
 
-// Tab regained focus: ask the server, once, whether anything actually
-// happened while it was away — never assumed from how long the client thinks
-// it was gone. A trivial glance away that never lapsed anything gets no
-// prompt at all; only a real, server-confirmed gap does.
-async function checkAfterReturn() {
-	if ( ! runId.value || ! quizSessionActive ) {
+// Paints the run as the server reports it (a /resume reply, or a refused stale answer):
+// what was scored, then the live question on the clock the reply gives it.
+function paintRunState( state, receivedAt ) {
+	applyState( state );
+	applyAnswered( state.answered );
+	if ( 'finalized' === state.status || ! state.next_slot ) {
+		return toEnd();
+	}
+	loadSlot( state.next_slot, { seconds_left: state.seconds_left, at: receivedAt } );
+}
+
+// The server refused an answer because the question was swapped on its way: no error,
+// the page drops what it queued and shows the slot the server is on.
+function isStaleAnswer( e ) {
+	return !! e && 'saw_stale_question' === e.code && !! e.data;
+}
+function repaintAfterStale( e ) {
+	stopChecking();
+	// With feedback off the last tap already took the page to the end screen, which ended
+	// the quiz session; the run is still live on the server, so the session comes back.
+	if ( ! quizSessionActive && ! abandonSent && 'active' === e.data.run_status && e.data.next_slot ) {
+		quizSessionActive = true;
+		setupNavigationGuards();
+		armNavigationGuard();
+		breadcrumb.save( props.competitionId, runId.value );
+	}
+	paintRunState( { ...e.data, status: e.data.run_status }, e.receivedAt || performance.now() );
+}
+
+function syncAfterReturn() {
+	if ( ! runId.value || ! quizSessionActive || resumeInFlight ) {
 		return;
 	}
-	try {
-		const r = await api.heartbeat( runId.value );
-		if ( r && r.errored ) {
-			const err = new Error( t( 'runClosed', 'This run was closed after it was interrupted. Please contact support and we will restore it.' ) );
-			err.code = 'saw_interrupted';
-			fail( err );
+	const left = wallSecondsLeft();
+	if ( null === left ) {
+		return;
+	}
+	if ( 'question' === phase.value && serverClock.slot === slot.slot_no ) {
+		if ( locked.value ) {
 			return;
 		}
-		if ( r && r.held ) {
-			const leave = await openLeaveDialog();
-			if ( leave ) {
-				await proceedLeave( toEnd );
-			} else {
-				await resumeThen();
-			}
+		if ( left > 0 ) {
+			slot.seconds_left = Math.max( 1, Math.round( left ) );
+			startCountdown();
+		} else if ( left > -LATENCY_GRACE ) {
+			// Still inside the grace: the empty answer is scored as any countdown at 0 is.
+			slot.seconds_left = 0;
+			clearTicker();
+			submit( '' );
+		} else {
+			resumeThen();
 		}
-		// Neither: nothing lapsed, continue exactly as if nothing happened.
-	} catch ( e ) {
-		// Best-effort — a failed check just tries again next time focus returns.
+	} else if ( 'reveal' === phase.value && serverClock.slot !== slot.slot_no && left <= -LATENCY_GRACE ) {
+		// The next question's clock ran out behind the reveal.
+		resumeThen();
 	}
 }
 
 function onVisibilityChange() {
 	if ( typeof document !== 'undefined' && 'visible' === document.visibilityState ) {
-		checkAfterReturn();
+		syncAfterReturn();
 	}
-	// Going hidden: deliberately does nothing — no request at all, which is the
-	// whole point of not polling.
+	// Going hidden sends nothing.
 }
 
 // The quiz bar's ×: the same Leave dialog; leaving ends the run and shows the results.
@@ -762,8 +825,8 @@ function clearTicker() {
  * After a submit we hold the answered question on screen: the picked option and
  * the correct one are marked, the head tally moves, and the player either waits
  * out the countdown or clicks through. Nothing is scored here — the server
- * already did that — and the next slot's deadline is stamped when it is served,
- * so the hold costs the player no answering time.
+ * already did that — and the server started the next slot's clock at the answer
+ * plus this hold, so the hold costs the player no answering time.
  * ------------------------------------------------------------------------- */
 
 function clearHoldTicker() {
@@ -799,9 +862,9 @@ function resumeHold() {
 	}, 1000 );
 }
 
-// Paused while the leave dialog is up. Otherwise the hold would expire behind the
-// modal, serve the next slot, and let its server-side deadline drain on a question
-// the player cannot see — real seconds lost off a paid run.
+// Paused while the leave dialog is up, so the next question never appears behind the
+// modal. Its server clock started at the answer plus the hold all the same: time spent
+// in the dialog comes off it (ADR 0041).
 function pauseHold() {
 	clearHoldTicker();
 }
@@ -831,6 +894,9 @@ const correctAnswerText = computed( () => {
 // Screen-reader announcement: the visual reveal is colour alone, which assistive
 // tech cannot convey, so the outcome is also stated in words off-screen.
 const revealAnnouncement = computed( () => {
+	if ( checking.value ) {
+		return t( 'checkingAnswer', 'Checking your answer' );
+	}
 	if ( phase.value !== 'reveal' ) {
 		return '';
 	}
@@ -878,18 +944,28 @@ function fail( e ) {
 	clearTicker();
 	const prevPhase = phase.value;
 	const stalled = !! ( e && ( e.stalled || e.code === 'saw_stall' ) );
+	// No reply at all (offline, dropped connection, 20 s stall): the request may never
+	// have reached the server, so Try again resends it. Logged without the errored mark,
+	// which would refuse that retry with saw_interrupted.
+	const network = !! ( e && [ 'saw_network', 'saw_stall' ].includes( e.code ) );
 
 	// Report to the server Quiz Log (best-effort) so a client-side lock — the
 	// frozen screen with a stopped countdown — leaves a trace to troubleshoot.
-	api.logClient( {
-		event: stalled ? 'client_stall' : 'client_error',
-		run_id: runId.value || 0,
-		slot: slot.slot_no || 0,
-		phase: prevPhase,
-		status: ( e && e.status ) || 0,
-		path: ( e && e.code ) || '',
-		message: e && e.message ? e.message : String( e ),
-	} );
+	// Not for a write the server failed and logged itself, nor for a Start that
+	// found another Start still running: a client_error marks the run errored,
+	// which would refuse the retry.
+	if ( ! e || ! [ 'saw_answer_failed', 'saw_resume_failed', 'saw_start_busy' ].includes( e.code ) ) {
+		api.logClient( {
+			event: network ? 'client_network' : ( stalled ? 'client_stall' : 'client_error' ),
+			stalled: stalled ? 1 : 0,
+			run_id: runId.value || 0,
+			slot: slot.slot_no || 0,
+			phase: prevPhase,
+			status: ( e && e.status ) || 0,
+			path: ( e && e.code ) || '',
+			message: e && e.message ? e.message : String( e ),
+		} );
+	}
 
 	// Preserve the run: do NOT abandon on error. The run stays active so an admin
 	// can investigate and restore it; the player is told to contact support.
@@ -910,7 +986,6 @@ function retry() {
 	errorMsg.value = '';
 	canRetry.value = false;
 	quizSessionActive = true;
-	startPing();
 	setupNavigationGuards();
 	armNavigationGuard();
 	phase.value = 'loading';
@@ -976,7 +1051,6 @@ function releaseNavigationGuard() {
 	// expires after we have abandoned would try to serve the next slot of a run
 	// that is already finalized.
 	clearHold();
-	stopPing();
 	navGuardActive = false;
 	disarmHistoryTrap();
 	teardownNavigationGuards();
@@ -1484,6 +1558,10 @@ watch( phase, ( p ) => {
 }, { immediate: true } );
 
 function applyState( state ) {
+	// Another run's entries must not merge into this one's.
+	if ( Array.isArray( state.slots ) && state.run_id && state.run_id !== runId.value ) {
+		slotContentCache.clear();
+	}
 	runId.value = state.run_id || runId.value;
 	competitionId.value = state.competition_id || competitionId.value;
 	totalSlots.value = state.total_slots || totalSlots.value;
@@ -1500,14 +1578,13 @@ function applyState( state ) {
 	if ( state.spins_final !== null && state.spins_final !== undefined ) {
 		spinsFinal.value = state.spins_final;
 	}
-	// Only Start/Resume send this (the whole run's content, once); every other
-	// call to applyState() (answer, etc.) simply has nothing here to cache.
+	// Start/Resume send slots; an answer reply sends ahead.
 	cacheSlotContent( state.slots );
+	if ( state.ahead ) {
+		cacheSlotContent( [ state.ahead ] );
+	}
 	if ( state.timer_seconds ) {
 		timerSeconds.value = state.timer_seconds;
-	}
-	if ( state.obfuscation_seed !== undefined && state.obfuscation_seed !== null ) {
-		obfuscationSeed.value = state.obfuscation_seed;
 	}
 }
 
@@ -1520,39 +1597,31 @@ async function start() {
 	retryAction = start;
 	justSlot.value = null;
 	pendingJust = null;
+	answerChain = Promise.resolve();
+	commitBroken = false;
+	completeRequest = null;
 	try {
-		const state = await api.startRun( props.competitionId, props.tier, props.startToken, chosenLanguage.value );
+		const state = await api.startRun( props.competitionId, props.tier, props.startToken, chosenLanguage.value, props.resume );
+		const receivedAt = performance.now();
 		applyState( state );
-		// The same run as the one this browser was playing: pick the answers up where the
-		// player left them. Anything else (a new run, another device, cleared storage) starts
-		// from question 1 with nothing answered.
-		const saved = breadcrumb.read( props.competitionId );
-		const resumeFrom = ( saved && saved.run_id === runId.value && Array.isArray( saved.answers ) && saved.answers.length ) ? saved : null;
-		if ( resumeFrom ) {
-			experimentalAnswers.splice( 0, experimentalAnswers.length, ...resumeFrom.answers );
-			spinsSoFar.value = Number( resumeFrom.spins ) || 0;
-		} else {
-			experimentalAnswers.splice( 0, experimentalAnswers.length );
-			breadcrumb.save( props.competitionId, runId.value );
-		}
-		answeredCount.value = experimentalAnswers.length;
+		// The server holds a run in progress: what was scored and the question it is on
+		// ("Continue your run" lands there from any browser). This one keeps only the run id.
+		applyAnswered( state.answered );
+		breadcrumb.save( props.competitionId, runId.value );
 		if ( state.status === 'finalized' ) {
 			quizSessionActive = false;
 			return toEnd();
 		}
 		quizSessionActive = true;
-		startPing();
 		armNavigationGuard();
 		if ( props.leaveNow ) {
 			return leaveNowFlow();
 		}
-		if ( resumeFrom ) {
-			// The question the player was on comes back with a full clock and may be answered
-			// again: it was never recorded. Questions already answered stay answered.
-			const nextSlot = Math.max( 1, Number( resumeFrom.next_slot ) || ( resumeFrom.answers.length + 1 ) );
-			return advanceAfterAnswer( buildExperimentalAdvanceState( nextSlot ) );
-		}
-		await loadSlot( state.next_slot || 1 );
+		return advanceAfterAnswer( {
+			status: state.status,
+			next_slot: state.next_slot,
+			clock: { seconds_left: state.seconds_left, at: receivedAt },
+		} );
 	} catch ( e ) {
 		// Expired/invalid Start token: the play session lapsed. Show a friendly
 		// notice and reload the Overview to issue a fresh token (no run consumed).
@@ -1562,6 +1631,13 @@ async function start() {
 			if ( typeof window !== 'undefined' ) {
 				window.setTimeout( function () { window.location.reload(); }, 1600 );
 			}
+			return;
+		}
+		// Continue found no run to pick up and charged nothing: show the briefing.
+		if ( e && e.code === 'saw_nothing_to_resume' && typeof window !== 'undefined' ) {
+			const u = new URL( window.location.href );
+			[ 'saw_autostart', 'saw_resume', 'saw_leave' ].forEach( ( k ) => u.searchParams.delete( k ) );
+			window.location.replace( u.toString() );
 			return;
 		}
 		fail( e );
@@ -1581,35 +1657,55 @@ async function leaveNowFlow() {
 	return toEnd();
 }
 
-async function loadSlot( slotNo ) {
+// The countdown for a slot the server has stamped: what it had left when the reply
+// came, less the time since (the reveal). Never more than one timer, so a reveal cut
+// short by Next does not show the rest of the hold as extra time. With no server clock
+// yet (answer feedback off: the next question shows before the reply) a full timer,
+// which the server's deadline, started later, always covers.
+function countdownFrom( clock ) {
+	const full = timerSeconds.value;
+	if ( ! clock || null === clock.seconds_left || undefined === clock.seconds_left ) {
+		return full;
+	}
+	const left = Math.round( Number( clock.seconds_left ) - ( performance.now() - clock.at ) / 1000 );
+	return Math.max( 1, full ? Math.min( full, left ) : left );
+}
+
+let loadSeq = 0;
+async function loadSlot( slotNo, clock ) {
 	clearTicker();
 	clearHold();
-	retryAction = () => loadSlot( slotNo );
-	// Content first, from the cache Start/Resume already filled — never a
-	// fetch for this part. Missing only if the cache was somehow never
-	// populated (shouldn't happen; Start/Resume always sends it), in which
-	// case the fields below simply keep whatever the slot object last held.
-	const cached = slotContentCache.get( slotNo );
-	if ( cached ) {
-		Object.assign( slot, cached );
+	retryAction = () => loadSlot( slotNo, clock );
+	const seq = ++loadSeq;
+	// The text comes with the previous answer's reply: a tap faster than that reply
+	// (feedback off) waits for it here, with nothing tappable on screen. A failed
+	// reply goes to the error screen, and a later load drops this one.
+	let cached = slotContentCache.get( slotNo );
+	if ( ! cached || ! ( 'question' in cached ) ) {
+		phase.value = 'loading';
+		await slotContentReady( slotNo );
+		if ( seq !== loadSeq ) {
+			return;
+		}
+		cached = slotContentCache.get( slotNo );
 	}
+	Object.assign( slot, cached );
 
-	// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): no
-	// per-slot fetch any more — the clock is armed from the one run-wide
-	// timer_seconds Start/Resume sent, reset to full every time (the accepted
-	// tradeoff for not tracking a server-side per-question deadline here).
-	// const data = await api.getSlot( runId.value, slotNo );
-	// if ( data.status === 'finalized' ) { applyState( data ); return toEnd(); }
-	// Object.assign( slot, data );
+	// No per-slot fetch: the server stamped this slot's clock with the previous answer
+	// (or at Start/Resume) and sent what it has left.
 	slot.slot_no = slotNo;
 	slot.timer_seconds = timerSeconds.value;
-	slot.seconds_left = timerSeconds.value;
+	slot.seconds_left = countdownFrom( clock );
+	if ( clock ) {
+		noteServerClock( slotNo, clock.seconds_left, clock.at );
+	}
 	// The slot's stage, read on every slot so it never shows a stale one.
 	stageNo.value = ( cached && cached.stage_no ) || stageNo.value;
 	stageCount.value = ( cached && cached.stage_count ) || stageCount.value;
 
 	locked.value = false;
 	submitting.value = false;
+	stopChecking();
 	advancing.value = false;
 	selectedAnswer.value = null;
 	revealCorrectIndex.value = -1;
@@ -1632,7 +1728,15 @@ function startCountdown() {
 		ringAnchor = performance.now();
 		if ( slot.seconds_left <= 0 ) {
 			clearTicker();
-			if ( ! locked.value ) {
+			if ( locked.value ) {
+				return;
+			}
+			// A tick can fire after a freeze before the tab-return sync does: past the
+			// grace this is a lapse for /resume, not an empty answer.
+			const left = serverClock && serverClock.slot === slot.slot_no ? wallSecondsLeft() : null;
+			if ( null !== left && left <= -LATENCY_GRACE ) {
+				resumeThen();
+			} else {
 				submit( '' );
 			}
 		}
@@ -1693,37 +1797,85 @@ function advanceAfterAnswer( state ) {
 		toEnd();
 	} else {
 		// No break between levels: the next question follows straight on.
-		loadSlot( state.next_slot );
+		loadSlot( state.next_slot, state.clock );
 	}
 }
 
-// EXPERIMENTAL: same shape advanceAfterAnswer() expects
-// from the server's per-answer response, built instead from the slot content
-// Start/Resume already cached — nothing here is fetched.
-function buildExperimentalAdvanceState( nextSlotNo ) {
-	if ( nextSlotNo > totalSlots.value ) {
-		return { status: 'finalized', next_slot: null };
-	}
-	const next = slotContentCache.get( nextSlotNo );
+// The verdict on a slot the server had already scored (a retry after a lost reply,
+// or a second tab): the 409 carries it, with where the run stands.
+function answeredReply( slotNo, data ) {
+	const d = data || {};
 	return {
-		status: 'active',
-		next_slot: nextSlotNo,
-		next_stage: next
-			? {
-				quiz_method: next.quiz_method,
-				is_first_of_stage: next.is_first_of_stage,
-				stage_no: next.stage_no,
-				stage_count: next.stage_count,
-				reward_label: next.stage_reward_label,
-				// The stage-break sub-line ("Stage 2 of 4 · Moderate · 2 tickets per correct
-				// answer") reads this. The server's own look-ahead carries it; this client-built
-				// copy did not, so every stage after the first showed a blank sub-line.
-				stage_label: next.stage_label,
-				level_label: next.level_label,
-				level_text_color: next.level_text_color,
-			}
-			: null,
+		run_id: runId.value,
+		status: d.run_status,
+		next_slot: d.next_slot,
+		ahead: d.ahead,
+		seconds_left: d.seconds_left,
+		spins_so_far: d.spins_so_far,
+		spins_final: d.spins_final,
+		result: {
+			slot_no: slotNo,
+			correct: !! d.correct,
+			timed_out: !! d.timed_out,
+			spins_awarded: Number( d.spins_awarded ) || 0,
+			correct_index: Number.isInteger( d.correct_index ) ? d.correct_index : -1,
+		},
 	};
+}
+
+// Queue one answer behind the ones already sent; resolves with the server's reply.
+function commitAnswer( slotNo, option ) {
+	const run = runId.value;
+	const gen = answerGen;
+	// The key of the question on screen when it was tapped.
+	const qkey = ( slotContentCache.get( slotNo ) || {} ).qkey || '';
+	const send = async () => {
+		if ( commitBroken || gen !== answerGen ) {
+			return null;
+		}
+		let reply;
+		try {
+			reply = await api.answer( run, slotNo, option, qkey );
+		} catch ( e ) {
+			if ( isStaleAnswer( e ) ) {
+				answerGen++;
+				e.receivedAt = performance.now();
+				throw e;
+			}
+			if ( ! e || 'saw_answered' !== e.code ) {
+				throw e;
+			}
+			reply = answeredReply( slotNo, e.data );
+		}
+		reply.receivedAt = performance.now();
+		// Cached here, not in submit(): with feedback off submit() does not wait for this.
+		if ( run === runId.value ) {
+			// A late answer's reply also carries the swapped live question (slots).
+			cacheSlotContent( [ reply.ahead, ...( Array.isArray( reply.slots ) ? reply.slots : [] ) ].filter( Boolean ) );
+			if ( reply.next_slot ) {
+				noteServerClock( reply.next_slot, reply.seconds_left );
+			}
+		}
+		if ( 'finalized' === reply.status && ! completeRequest ) {
+			completeRequest = api.completeRun( runId.value );
+			completeRequest.catch( () => {} );
+		}
+		return reply;
+	};
+	const sent = answerChain.then( send );
+	answerChain = sent.catch( () => null );
+	return sent;
+}
+
+function stopChecking() {
+	clearTimeout( checkingTimer );
+	checkingTimer = 0;
+	checking.value = false;
+}
+
+function noteReply( reply ) {
+	applyState( reply );
+	markScored( reply.result );
 }
 
 async function submit( option ) {
@@ -1735,47 +1887,89 @@ async function submit( option ) {
 	clearTicker();
 	retryAction = () => submit( option );
 
-	// EXPERIMENTAL (see Nera_SAW_Run::submit_all_experimental() docblock): score
-	// locally against the obfuscated answer key already in slotContentCache,
-	// accumulate the answer, and only hit the server once — at the very end
-	// (fetchRunComplete()'s submit-all call) — instead of one /answer per question.
-	// const state = await api.answer( runId.value, slot.slot_no, option );
-	// applyState( state );
-	const cached = slotContentCache.get( slot.slot_no );
-	const correctIndex = cached ? ( cached.answer_key ^ obfuscationSeed.value ) : -1;
-	const chosenIndex = ( '' === option ) ? -1 : option;
-	const isCorrect = ( -1 !== chosenIndex && chosenIndex === correctIndex );
-	const awarded = isCorrect ? ( slot.reward || 0 ) : 0;
-	const spinsBefore = spinsSoFar.value || 0;
+	// The tap is committed at once; the server scores it and starts the next clock.
+	const slotNo = slot.slot_no;
+	answeredCount.value = Math.max( answeredCount.value, slotNo );
+	const commit = commitAnswer( slotNo, option );
 
-	pendingJust = isCorrect && ! prefersReducedMotion() ? slot.slot_no : null;
-	experimentalAnswers.push( { slot_no: slot.slot_no, chosen_index: chosenIndex } );
-	answeredCount.value = experimentalAnswers.length;
-	spinsSoFar.value = ( spinsSoFar.value || 0 ) + awarded;
-	// Kept in this browser (no request) so Continue your run can restore it.
-	breadcrumb.save( props.competitionId, runId.value, {
-		answers: experimentalAnswers.slice(),
-		spins: spinsSoFar.value,
-		next_slot: slot.slot_no + 1,
-	} );
+	if ( ! isAnswerFeedbackEnabled() ) {
+		// No reveal to wait for: the next question shows at once and the reply lands
+		// behind it. A failed commit stops on the error screen; Try again picks the run
+		// up from the server.
+		commit.then( ( reply ) => {
+			if ( reply ) {
+				noteReply( reply );
+				// A late answer swapped the question already on screen.
+				const swapped = Array.isArray( reply.slots ) && reply.slots[ 0 ];
+				if ( swapped && 'question' === phase.value && slot.slot_no === swapped.slot_no ) {
+					loadSlot( swapped.slot_no, { seconds_left: reply.seconds_left, at: reply.receivedAt } );
+				}
+			}
+		} ).catch( ( e ) => {
+			if ( commitBroken ) {
+				return;
+			}
+			if ( isStaleAnswer( e ) ) {
+				return repaintAfterStale( e );
+			}
+			commitBroken = true;
+			retryAction = start;
+			fail( e );
+		} );
+		submitting.value = false;
+		const nextSlot = slotNo + 1;
+		return advanceAfterAnswer( nextSlot > totalSlots.value
+			? { status: 'finalized', next_slot: null }
+			: { status: 'active', next_slot: nextSlot } );
+	}
+
+	// A slow verdict shows the waiting dot; a quick one reveals with no flicker.
+	stopChecking();
+	checkingTimer = setTimeout( () => {
+		checking.value = true;
+	}, 150 );
+
+	let reply;
+	try {
+		reply = await commit;
+	} catch ( e ) {
+		stopChecking();
+		if ( isStaleAnswer( e ) ) {
+			return repaintAfterStale( e );
+		}
+		return fail( e );
+	}
+	if ( ! reply ) {
+		stopChecking();
+		return;
+	}
+	const spinsBefore = spinsSoFar.value || 0;
+	noteReply( reply );
+	const result = reply.result || {};
+	const awarded = result.correct ? Number( result.spins_awarded ) || 0 : 0;
+	const correctIndex = Number.isInteger( result.correct_index ) ? result.correct_index : -1;
+
+	pendingJust = result.correct && ! prefersReducedMotion() ? slotNo : null;
 	Object.assign( lastResult, {
-		correct: isCorrect,
-		timed_out: ( '' === option ),
+		correct: !! result.correct,
+		timed_out: !! result.timed_out,
 		spins_awarded: awarded,
 		correct_index: correctIndex,
 	} );
 
-	const state = buildExperimentalAdvanceState( slot.slot_no + 1 );
+	const state = {
+		status: reply.status,
+		next_slot: reply.next_slot,
+		clock: { seconds_left: reply.seconds_left, at: reply.receivedAt },
+	};
 	submitting.value = false;
-	if ( ! isAnswerFeedbackEnabled() ) {
-		return advanceAfterAnswer( state );
-	}
+	stopChecking();
 	revealCorrectIndex.value = correctIndex;
 	revealIsFinal.value = ( 'finalized' === state.status || ! state.next_slot );
 	phase.value = 'reveal';
 	startHold( state );
-	if ( awarded > 0 && -1 !== chosenIndex ) {
-		flyTicket( chosenIndex, spinsBefore, awarded );
+	if ( awarded > 0 && '' !== option ) {
+		flyTicket( option, spinsBefore, awarded );
 	}
 }
 
@@ -1788,10 +1982,22 @@ async function fetchRunComplete() {
 	summaryReady.value = false;
 	stopCountUp();
 	try {
-		// EXPERIMENTAL: one call carrying every locally-accumulated answer,
-		// instead of a separate /answer per question plus this /complete call.
-		// const summary = await api.completeRun( runId.value );
-		const summary = await api.submitAll( runId.value, experimentalAnswers );
+		// The last answer has to be scored before the run can complete.
+		const gen = answerGen;
+		await answerChain;
+		if ( commitBroken ) {
+			return;
+		}
+		// An answer was refused as stale: the run is not finished and the refusal
+		// repaints the question the server is on. A player who left still gets results.
+		if ( gen !== answerGen && ! abandonSent ) {
+			return;
+		}
+		const pending = completeRequest;
+		completeRequest = null;
+		const summary = pending
+			? await pending.catch( () => api.completeRun( runId.value ) )
+			: await api.completeRun( runId.value );
 		if ( summary.spins_final !== null && summary.spins_final !== undefined ) {
 			spinsFinal.value = summary.spins_final;
 		}
@@ -2032,7 +2238,7 @@ onUnmounted( () => {
 							:disabled="locked || submitting"
 							:aria-pressed="selectedAnswer === a.index"
 							@click="selectOption(a.index, $event)"
-						><em aria-hidden="true">{{ 'ABCDEFGHIJ'.charAt(i) }}</em>{{ a.text }}</button>
+						><em aria-hidden="true">{{ 'ABCDEFGHIJ'.charAt(i) }}</em>{{ a.text }}<span v-if="checking && selectedAnswer === a.index" class="saw-answer__wait" aria-hidden="true"></span></button>
 					</div>
 				</div>
 
@@ -2040,7 +2246,7 @@ onUnmounted( () => {
 					class="saw-qfb"
 					:class="{ 'is-good': phase === 'reveal' && lastResult.correct, 'is-bad': phase === 'reveal' && !lastResult.correct }"
 					aria-hidden="true"
-				>{{ feedbackLine }}</div>
+				>{{ feedbackLine }}<span v-if="checking && selectedAnswer === null" class="saw-qfb__wait"></span></div>
 				<button
 					v-if="phase === 'reveal' && showNextButton"
 					type="button"
@@ -2734,7 +2940,7 @@ onUnmounted( () => {
    in the script) — picking an option is answering it. */
 .saw-answers { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
 .saw-answer {
-	display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; padding: 8px 18px;
+	position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; text-align: left; padding: 8px 18px;
 	background: var(--saw-tint, #fcf4ec); border: 1.5px solid var(--saw-control, var(--saw-surface));
 	border-radius: 12px; font-size: 16px; font-weight: 600; color: var(--saw-text); cursor: pointer;
 	transition: border-color .12s, background .12s, box-shadow .12s, opacity .12s;
@@ -2758,10 +2964,30 @@ onUnmounted( () => {
 .saw-answer.is-wrong em { border-color: currentColor; color: inherit; }
 .saw-qmain.is-revealing .saw-answer:not(.is-correct):not(.is-wrong) { opacity: .55; }
 
+/* Waiting for the server's verdict: a pulsing dot at the picked answer's right
+   edge, or centred in the feedback line on a timeout. Positioned absolutely so
+   nothing around it moves. */
+.saw-answer__wait,
+.saw-qfb__wait {
+	position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+	border-radius: 50%; background: var(--saw-brand);
+	animation: saw-wait 1s ease-in-out infinite;
+}
+.saw-answer__wait { right: 5px; }
+.saw-qfb__wait { left: 50%; margin-left: -4px; }
+@keyframes saw-wait {
+	0%, 100% { opacity: 1; transform: scale(1); }
+	50% { opacity: .5; transform: scale(.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+	.saw-answer__wait,
+	.saw-qfb__wait { animation: none; }
+}
+
 /* The reveal's outcome line, then the Next button. Empty but kept in place
    while a question shows, so the reveal does not move the page. */
 .saw-qfb {
-	min-height: 22px; align-self: center; text-align: center; padding: 7px 16px;
+	position: relative; min-height: 22px; align-self: center; text-align: center; padding: 7px 16px;
 	border-radius: 999px; font-size: 15px; font-weight: 800; line-height: 1.4;
 }
 .saw-qfb.is-good { color: var(--saw-ok); background: var(--saw-ok-soft); }
