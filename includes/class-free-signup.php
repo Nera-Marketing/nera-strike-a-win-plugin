@@ -723,10 +723,10 @@ class Nera_SAW_Free_Signup {
 			'saw_code_void'    => array( 429, 'Too many wrong codes. Ask for a new one.' ),
 			'saw_code_expired' => array( 410, 'This code has expired. Ask for a new one.' ),
 			'saw_code_account' => array( 403, 'This code is for another email address.' ),
-			'saw_use_login'    => array( 403, 'This account signs in with its password at {u}.' ),
+			'saw_use_login'    => array( 403, 'This account signs in with its password, not an emailed code.' ),
 		);
 		$e = $errors[ $code ];
-		return new WP_Error( $code, Nera_SAW_I18n::t( $e[1], array( 'u' => wp_login_url() ) ), array( 'status' => $e[0], 'field' => 'code' ) );
+		return new WP_Error( $code, Nera_SAW_I18n::t( $e[1] ), array( 'status' => $e[0], 'field' => 'code' ) );
 	}
 
 	/* ---------------------------------------------------------------------
