@@ -1,15 +1,15 @@
 {
 	"name": "Nera – Strike And Win",
 	"slug": "nera-strike-a-win-plugin",
-	"version": "1.12.0",
+	"version": "1.12.1",
 	"homepage": "https://github.com/Nera-Marketing/nera-strike-a-win-plugin",
-	"download_url": "https://github.com/Nera-Marketing/nera-strike-a-win-plugin/releases/download/v1.12.0/nera-strike-a-win-plugin-1.12.0.zip",
+	"download_url": "https://github.com/Nera-Marketing/nera-strike-a-win-plugin/releases/download/v1.12.1/nera-strike-a-win-plugin-1.12.1.zip",
 	"author": "Nera",
 	"author_homepage": "https://github.com/Nera-Marketing",
 	"requires": "6.0",
 	"tested": "6.8",
 	"requires_php": "7.4",
-	"last_updated": "2026-12-15 11:04:22",
+	"last_updated": "2026-12-15 12:47:37",
 	"upgrade_notice": "Update to the latest release for bug fixes and improvements.",
 	"sections": {
 		"description": "<p>Skill-based prize-competition quiz mechanic: paid entry, a timed increasing-difficulty quiz, and earned Lottery for WooCommerce tickets entered into the competition draw. Server-scored with a no-oversell reservation pool, compliance-locked for the Gambling Act 2005 skill exemption.</p><p>Requires <strong>WooCommerce</strong> (and <strong>Lottery for WooCommerce</strong> for ticket minting).</p>",
