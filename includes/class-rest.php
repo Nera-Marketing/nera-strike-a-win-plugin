@@ -21,10 +21,40 @@ class Nera_SAW_Rest {
 	const NS = 'nera-saw/v1';
 
 	/**
+	 * Public sign-in routes that never take an application-password login.
+	 */
+	const SIGN_IN_ROUTES = array( '/free/code', '/free/verify', '/free/resend' );
+
+	/**
 	 * Register routes.
 	 */
 	public static function init() {
 		add_action( 'rest_api_init', array( __CLASS__, 'routes' ) );
+		add_filter( 'application_password_is_api_request', array( __CLASS__, 'sign_in_ignores_basic_auth' ), 99 );
+	}
+
+	/**
+	 * A site behind an HTTP Basic Auth gate makes the browser send the gate's
+	 * credentials on every request, and core reads them as an application-password
+	 * login: the sign-in routes would answer 401 before running. They are public,
+	 * so they never take that login. Matched on the route WordPress will serve
+	 * (a body `rest_route` wins over the URL), not on the address.
+	 *
+	 * @param bool $is_api_request Whether core treats the request as an API request.
+	 * @return bool
+	 */
+	public static function sign_in_ignores_basic_auth( $is_api_request ) {
+		$route = isset( $GLOBALS['wp'] ) && is_object( $GLOBALS['wp'] ) && ! empty( $GLOBALS['wp']->query_vars['rest_route'] )
+			? untrailingslashit( (string) $GLOBALS['wp']->query_vars['rest_route'] )
+			: '';
+		if ( '' === $route ) {
+			return $is_api_request;
+		}
+		$routes = implode( '|', array_map( 'preg_quote', self::SIGN_IN_ROUTES ) );
+		if ( preg_match( '#^/' . preg_quote( self::NS, '#' ) . '(' . $routes . ')$#', $route ) ) {
+			return false;
+		}
+		return $is_api_request;
 	}
 
 	/**

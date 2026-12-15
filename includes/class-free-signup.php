@@ -100,6 +100,13 @@ class Nera_SAW_Free_Signup {
 	private static $verify_state = array( 'error' => null, 'notice' => '' );
 
 	/**
+	 * True while mail_code() hands its mail to wp_mail().
+	 *
+	 * @var bool
+	 */
+	private static $sending_code = false;
+
+	/**
 	 * Hooks.
 	 */
 	public static function init() {
@@ -374,7 +381,22 @@ class Nera_SAW_Free_Signup {
 		$subject = Nera_SAW_I18n::t( 'Your unlock code' );
 		$body    = Nera_SAW_I18n::t( 'Your unlock code is {code}.', array( 'code' => $code ) ) . "\n\n"
 			. Nera_SAW_I18n::t( 'It works for {m} minutes. If you did not ask for it, ignore this email.', array( 'm' => (int) round( $ttl / MINUTE_IN_SECONDS ) ) ) . "\n";
-		return (bool) wp_mail( $email, $subject, $body );
+		self::$sending_code = true;
+		try {
+			return (bool) wp_mail( $email, $subject, $body );
+		} finally {
+			self::$sending_code = false;
+		}
+	}
+
+	/**
+	 * Whether the mail being sent is an unlock code, which the player is waiting
+	 * for on screen and so must not wait on WP-Cron.
+	 *
+	 * @return bool
+	 */
+	public static function sending_code() {
+		return self::$sending_code;
 	}
 
 	/**
