@@ -123,6 +123,9 @@ class Nera_SAW_Language {
 			add_action( 'woocommerce_my_account_my_orders_column_order-date', array( __CLASS__, 'order_date_column' ) );
 			add_filter( 'gettext', array( __CLASS__, 'translate_responsible_play_strings' ), 10, 3 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_complaints_strings' ), 10, 3 );
+			add_filter( 'fluentform/rendering_form', array( __CLASS__, 'translate_complaints_form' ) );
+			add_filter( 'fluentform/validations', array( __CLASS__, 'translate_complaints_validations' ), 10, 2 );
+			add_filter( 'fluentform/submission_message_parse', array( __CLASS__, 'translate_complaints_confirmation' ), 10, 4 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_player_protection_strings' ), 10, 3 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_wallet_strings' ), 10, 3 );
 			add_filter( 'woo_wallet_locate_template', array( __CLASS__, 'override_wallet_template' ), 99, 4 );
@@ -359,12 +362,139 @@ class Nera_SAW_Language {
 				// so only the day/days units need their own entries here.
 				'day'  => 'день',
 				'days' => 'дней',
+				'working day'   => 'рабочий день',
+				'working days'  => 'рабочих дней',
+				'Full response' => 'Полный ответ',
 				'We aim to acknowledge your complaint within %1$d working %2$s and provide a full response within %3$d working %4$s.'
 					=> 'Мы стремимся подтвердить получение вашей жалобы в течение %1$d рабочих %2$s и дать полный ответ в течение %3$d рабочих %4$s.',
 			);
 		}
 
 		return isset( $ru[ $original ] ) ? $ru[ $original ] : $translated;
+	}
+
+	/**
+	 * Russian for the complaints Fluent Form. Its labels and messages are
+	 * saved form content, so `gettext` never sees them.
+	 *
+	 * @return array English => Russian.
+	 */
+	private static function complaints_form_strings() {
+		return array(
+			'First Name'                  => 'Имя',
+			'Last Name'                   => 'Фамилия',
+			'Email Address'               => 'Адрес email',
+			'Your email address'          => 'Ваш email',
+			'Phone Number'                => 'Номер телефона',
+			'Your phone number'           => 'Ваш номер телефона',
+			'Order or competition reference' => 'Номер заказа или конкурса',
+			'e.g. 12345 or COMP-2026-001' => 'например, 12345 или COMP-2026-001',
+			'Enter the order number or competition reference related to your complaint, if applicable.'
+				=> 'Укажите номер заказа или конкурса, связанного с жалобой, если применимо.',
+			'Complaint Category'          => 'Категория жалобы',
+			'Please select the category that best describes your complaint.'
+				=> 'Выберите категорию, которая лучше всего описывает вашу жалобу.',
+			'- Select a category -'       => '- Выберите категорию -',
+			'Payment'                     => 'Оплата',
+			'Prize'                       => 'Приз',
+			'Conduct'                     => 'Поведение компании',
+			'Technical'                   => 'Техническая проблема',
+			'Other'                       => 'Другое',
+			'Your complaint'              => 'Ваша жалоба',
+			'Please describe your complaint in as much detail as possible.'
+				=> 'Опишите вашу жалобу как можно подробнее.',
+			'Submit Complaint'            => 'Отправить жалобу',
+			'This field is required'      => 'Это поле обязательно для заполнения',
+			'Email address is required'   => 'Укажите адрес email',
+			'Please enter a valid email address' => 'Введите корректный адрес email',
+			'Please select a complaint category' => 'Выберите категорию жалобы',
+			'Please describe your complaint'     => 'Опишите вашу жалобу',
+			'Thank you for your message. We will get in touch with you shortly'
+				=> 'Спасибо за ваше сообщение. Мы свяжемся с вами в ближайшее время',
+		);
+	}
+
+	/**
+	 * Whether this is the complaints form being served in Russian.
+	 *
+	 * @param object $form Fluent Forms form row.
+	 * @return bool
+	 */
+	private static function is_russian_complaints_form( $form ) {
+		return 'ru' === self::current()
+			&& class_exists( 'Nera_CMP_Settings' )
+			&& (int) $form->id === Nera_CMP_Settings::form_id();
+	}
+
+	/**
+	 * Translate the visible text of the complaints form. Field names and
+	 * option values stay English, so stored complaints are unchanged.
+	 *
+	 * @param object $form Fluent Forms form, fields decoded.
+	 * @return object
+	 */
+	public static function translate_complaints_form( $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) || ! is_array( $form->fields ) ) {
+			return $form;
+		}
+
+		$ru     = self::complaints_form_strings();
+		$fields = $form->fields;
+
+		array_walk_recursive(
+			$fields,
+			static function ( &$value, $key ) use ( $ru ) {
+				if ( in_array( $key, array( 'label', 'placeholder', 'help_message', 'message', 'text' ), true ) && is_string( $value ) && isset( $ru[ $value ] ) ) {
+					$value = $ru[ $value ];
+				}
+			}
+		);
+
+		$form->fields = $fields;
+
+		return $form;
+	}
+
+	/**
+	 * Translate the errors the server returns for the complaints form.
+	 *
+	 * @param array  $validations Rules, then messages.
+	 * @param object $form        Fluent Forms form.
+	 * @return array
+	 */
+	public static function translate_complaints_validations( $validations, $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) || empty( $validations[1] ) ) {
+			return $validations;
+		}
+
+		$ru = self::complaints_form_strings();
+
+		foreach ( $validations[1] as $rule => $message ) {
+			if ( is_string( $message ) && isset( $ru[ $message ] ) ) {
+				$validations[1][ $rule ] = $ru[ $message ];
+			}
+		}
+
+		return $validations;
+	}
+
+	/**
+	 * Translate the message shown after the complaints form is sent.
+	 *
+	 * @param string $message   Confirmation message.
+	 * @param int    $insert_id Submission ID.
+	 * @param array  $data      Submitted data.
+	 * @param object $form      Fluent Forms form.
+	 * @return string
+	 */
+	public static function translate_complaints_confirmation( $message, $insert_id, $data, $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) ) {
+			return $message;
+		}
+
+		$ru = self::complaints_form_strings();
+
+		return isset( $ru[ $message ] ) ? $ru[ $message ] : $message;
 	}
 
 	/**
@@ -1409,7 +1539,7 @@ class Nera_SAW_Language {
 				'1 month'  => '1 месяц',
 				'3 months' => '3 месяца',
 				'6 months' => '6 месяцев',
-				'Or enter a custom number of days (1 to 183):' => 'Или укажите своё количество дней (от 1 до 183):',
+				'Or enter a custom number of days (1–183):' => 'Или укажите своё количество дней (от 1 до 183):',
 				'e.g. 14' => 'например, 14',
 				'Pause my account' => 'Поставить аккаунт на паузу',
 				'Longer suspension' => 'Длительная блокировка',
