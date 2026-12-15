@@ -152,6 +152,9 @@ class Nera_SAW_Standalone_Basket {
 		if ( null !== $return || 'saw' !== self::context() ) {
 			return $return;
 		}
+		if ( class_exists( 'Nera_SAW_Free_Signup' ) && Nera_SAW_Free_Signup::sending_code() ) {
+			return $return;
+		}
 
 		wp_schedule_single_event( time(), 'nera_saw_send_deferred_mail', array( (array) $atts ) );
 
