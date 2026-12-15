@@ -445,7 +445,10 @@ class Nera_SAW_Free_Signup {
 		// nothing (phone, marketing, consent) from the pending record: only its own tick.
 		$fields = ! $current && isset( $record['fields'] ) ? (array) $record['fields'] : array();
 
-		if ( empty( $fields['consent_at'] ) && empty( $extra['consent'] ) ) {
+		// A sign-in from My account asks no free rules tick.
+		$login = class_exists( 'Nera_SAW_Code_Login' ) && Nera_SAW_Code_Login::MODE === ( $fields['mode'] ?? '' );
+
+		if ( ! $login && empty( $fields['consent_at'] ) && empty( $extra['consent'] ) ) {
 			$message = Nera_SAW_I18n::t( 'Tick this box to continue.' );
 			return new WP_Error( 'saw_invalid', $message, array( 'status' => 400, 'fields' => array( 'consent' => $message ) ) );
 		}
@@ -486,7 +489,11 @@ class Nera_SAW_Free_Signup {
 					return $user;
 				}
 			} else {
-				$id = wc_create_new_customer( $email, wc_create_new_customer_username( $email ), wp_generate_password() );
+				// A sign-in creates an account only with the ticks it asked for.
+				if ( $login && empty( $fields['register'] ) ) {
+					return self::code_error( 'saw_code_expired' );
+				}
+				$id = self::create_customer( $email, $login ? (array) $fields['register'] : array() );
 				if ( is_wp_error( $id ) ) {
 					$id->add_data( array( 'status' => 500, 'field' => 'code' ) );
 					return $id;
@@ -494,23 +501,60 @@ class Nera_SAW_Free_Signup {
 				$user = get_user_by( 'id', $id );
 				update_user_meta( $id, 'billing_email', $email );
 
-				/**
-				 * Fires when the free sign-up creates a new account (not when an
-				 * existing one logs in by code).
-				 *
-				 * @param int $user_id New user ID.
-				 */
-				do_action( 'nera_saw_free_account_created', (int) $id );
+				if ( ! $login ) {
+					/**
+					 * Fires when the free sign-up creates a new account (not when an
+					 * existing one logs in by code, nor a sign-in from My account).
+					 *
+					 * @param int $user_id New user ID.
+					 */
+					do_action( 'nera_saw_free_account_created', (int) $id );
+				}
 			}
 		}
 
-		self::mark_verified( (int) $user->ID, $fields, ! empty( $extra['consent'] ) );
+		// A sign-in proves the address but takes no free rules tick: the free
+		// sign-up still asks for both before a free run.
+		if ( ! $login ) {
+			self::mark_verified( (int) $user->ID, $fields, ! empty( $extra['consent'] ) );
+		}
 
 		if ( ! $current ) {
 			wc_set_customer_auth_cookie( $user->ID );
 			do_action( 'wp_login', $user->user_login, $user );
 		}
 		return (int) $user->ID;
+	}
+
+	/**
+	 * A new customer, with the registration fields put back into the request for
+	 * the plugins that save them on `woocommerce_created_customer` (date of birth…).
+	 *
+	 * @param string $email  Address.
+	 * @param array  $posted Registration fields from the sign-in form.
+	 * @return int|WP_Error
+	 */
+	private static function create_customer( $email, array $posted ) {
+		$saved = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$_POST = array_merge( $_POST, $posted ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$id    = wc_create_new_customer( $email, wc_create_new_customer_username( $email ), wp_generate_password() );
+		$_POST = $saved;
+		return $id;
+	}
+
+	/**
+	 * Where a right code sends the visitor: a sign-in back to its return address
+	 * or My account, the free sign-up to the Free page.
+	 *
+	 * @param array|null $pending The pending record read before the code was checked.
+	 * @return string
+	 */
+	public static function done_url( $pending ) {
+		$fields = is_array( $pending ) && isset( $pending['fields'] ) ? (array) $pending['fields'] : array();
+		if ( class_exists( 'Nera_SAW_Code_Login' ) && Nera_SAW_Code_Login::MODE === ( $fields['mode'] ?? '' ) ) {
+			return Nera_SAW_Code_Login::return_url( (string) ( $fields['return'] ?? '' ) );
+		}
+		return self::free_url();
 	}
 
 	/**
@@ -657,10 +701,10 @@ class Nera_SAW_Free_Signup {
 			'saw_code_void'    => array( 429, 'Too many wrong codes. Ask for a new one.' ),
 			'saw_code_expired' => array( 410, 'This code has expired. Ask for a new one.' ),
 			'saw_code_account' => array( 403, 'This code is for another email address.' ),
-			'saw_use_login'    => array( 403, 'This account signs in with its password. Use Sign in.' ),
+			'saw_use_login'    => array( 403, 'This account signs in with its password at {u}.' ),
 		);
 		$e = $errors[ $code ];
-		return new WP_Error( $code, Nera_SAW_I18n::t( $e[1] ), array( 'status' => $e[0], 'field' => 'code' ) );
+		return new WP_Error( $code, Nera_SAW_I18n::t( $e[1], array( 'u' => wp_login_url() ) ), array( 'status' => $e[0], 'field' => 'code' ) );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -813,7 +857,7 @@ class Nera_SAW_Free_Signup {
 			if ( true !== $sent ) {
 				return $sent;
 			}
-		} elseif ( ! empty( $record['fields']['phone'] ) || ! empty( $record['fields']['consent_at'] ) || isset( $record['fields']['marketing'] ) ) {
+		} elseif ( ! empty( $record['fields']['phone'] ) || ! empty( $record['fields']['consent_at'] ) || isset( $record['fields']['marketing'] ) || ! empty( $record['fields']['mode'] ) ) {
 			// A sign-up someone started for this address while logged out: its code
 			// still went to the account's inbox, but its phone and ticks are not the account's.
 			$record['fields'] = $fields;
@@ -918,11 +962,12 @@ class Nera_SAW_Free_Signup {
 			return;
 		}
 
-		$code = isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- digits only are kept.
-		$code = is_array( $code ) ? implode( '', array_map( 'strval', $code ) ) : (string) $code;
-		$done = self::verify( $email, $code, array( 'consent' => ! empty( $_POST['consent'] ) ) );
+		$code    = isset( $_POST['code'] ) ? wp_unslash( $_POST['code'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- digits only are kept.
+		$code    = is_array( $code ) ? implode( '', array_map( 'strval', $code ) ) : (string) $code;
+		$pending = self::pending();
+		$done    = self::verify( $email, $code, array( 'consent' => ! empty( $_POST['consent'] ) ) );
 		if ( ! is_wp_error( $done ) ) {
-			wp_safe_redirect( self::free_url() );
+			wp_safe_redirect( self::done_url( $pending ) );
 			exit;
 		}
 		self::$verify_state['error'] = $done;
@@ -1085,13 +1130,14 @@ class Nera_SAW_Free_Signup {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public static function rest_verify( $request ) {
-		$code = $request->get_param( 'code' );
-		$code = is_array( $code ) ? implode( '', array_map( 'strval', $code ) ) : (string) $code;
-		$done = self::verify( self::session_email(), $code, array( 'consent' => ! empty( $request->get_param( 'consent' ) ) ) );
+		$code    = $request->get_param( 'code' );
+		$code    = is_array( $code ) ? implode( '', array_map( 'strval', $code ) ) : (string) $code;
+		$pending = self::pending();
+		$done    = self::verify( self::session_email(), $code, array( 'consent' => ! empty( $request->get_param( 'consent' ) ) ) );
 		if ( is_wp_error( $done ) ) {
 			return self::rest_error( $done );
 		}
-		return rest_ensure_response( array( 'redirect' => self::free_url() ) );
+		return rest_ensure_response( array( 'redirect' => self::done_url( $pending ) ) );
 	}
 
 	/**

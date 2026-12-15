@@ -101,6 +101,7 @@ class Nera_SAW_Plugin {
 		require_once $dir . 'class-cart-entry.php';
 		require_once $dir . 'class-free.php';
 		require_once $dir . 'class-free-signup.php';
+		require_once $dir . 'class-code-login.php';
 		require_once $dir . 'class-free-review.php';
 		require_once $dir . 'class-referral.php';
 		require_once $dir . 'class-order-cta.php';
@@ -161,6 +162,7 @@ class Nera_SAW_Plugin {
 		Nera_SAW_Cart_Entry::init();
 		Nera_SAW_Free::init();
 		Nera_SAW_Free_Signup::init();
+		Nera_SAW_Code_Login::init();
 		Nera_SAW_Free_Review::init();
 		Nera_SAW_Referral::init();
 		Nera_SAW_Order_Cta::init();

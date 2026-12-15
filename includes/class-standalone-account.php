@@ -184,7 +184,7 @@ class Nera_SAW_Standalone_Account {
 	 * @param string $url Candidate URL.
 	 * @return bool
 	 */
-	private static function url_is_section( $url ) {
+	public static function url_is_section( $url ) {
 		$host = wp_parse_url( $url, PHP_URL_HOST );
 		if ( $host && $host !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
 			return false;
