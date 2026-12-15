@@ -58,10 +58,10 @@ $saw_lr_tier  = (string) $saw_lr['run']->tier_key;
 $saw_lr_act = 'closed' !== $saw_lr_state;
 
 if ( 'closed' === $saw_lr_state ) {
-	$saw_lr_title = __( 'Your last run was interrupted', 'nera-strikeawin' );
-	$saw_lr_body  = __( 'It has been closed. Contact support and we will restore it. Your other runs are unaffected.', 'nera-strikeawin' );
+	$saw_lr_title = __( 'Your last quiz was interrupted', 'nera-strikeawin' );
+	$saw_lr_body  = __( 'It has been closed. Contact support and we will restore it. Your other quizzes are unaffected.', 'nera-strikeawin' );
 } else {
-	$saw_lr_title = __( 'Run in progress', 'nera-strikeawin' );
+	$saw_lr_title = __( 'Quiz in progress', 'nera-strikeawin' );
 	$saw_lr_body  = __( 'Pick up where you left off.', 'nera-strikeawin' );
 }
 
@@ -75,7 +75,7 @@ $saw_lr_base  = ( $saw_lr_act && ! $saw_lr_on_play ) ? nera_saw_get_play_url( $s
  * @param string $class Extra classes.
  */
 $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_lr_cid, $saw_lr_tier, $saw_lr_token, $saw_lr_base ) {
-	$label = 'end' === $kind ? __( 'End run and see my results', 'nera-strikeawin' ) : __( 'Continue your run', 'nera-strikeawin' );
+	$label = 'end' === $kind ? __( 'End quiz and see my results', 'nera-strikeawin' ) : __( 'Continue your quiz', 'nera-strikeawin' );
 	if ( $saw_lr_on_play ) {
 		printf(
 			'<button type="button" class="%1$s saw-start-run" data-saw-%2$s data-competition="%3$d" data-tier="%4$s" data-nonce="%5$s">%6$s</button>',
@@ -114,11 +114,11 @@ $saw_lr_action = static function ( $kind, $class ) use ( $saw_lr_on_play, $saw_l
 	<div class="saw-live-confirm" data-saw-live-confirm hidden role="alertdialog" aria-modal="true" aria-labelledby="saw-live-confirm-title" aria-describedby="saw-live-confirm-body">
 		<div class="saw-live-confirm__backdrop" data-saw-live-confirm-stay></div>
 		<div class="saw-live-confirm__panel">
-			<h2 class="saw-live-confirm__title" id="saw-live-confirm-title"><?php esc_html_e( 'End this run?', 'nera-strikeawin' ); ?></h2>
-			<p class="saw-live-confirm__body" id="saw-live-confirm-body"><?php esc_html_e( 'Ending the run finishes it now. Tickets you have already won are kept. This cannot be undone.', 'nera-strikeawin' ); ?></p>
+			<h2 class="saw-live-confirm__title" id="saw-live-confirm-title"><?php esc_html_e( 'End this quiz?', 'nera-strikeawin' ); ?></h2>
+			<p class="saw-live-confirm__body" id="saw-live-confirm-body"><?php esc_html_e( 'Ending the quiz finishes it now. Tickets you have already won are kept. This cannot be undone.', 'nera-strikeawin' ); ?></p>
 			<div class="saw-live-confirm__actions">
-				<button type="button" class="saw-live-confirm__stay" data-saw-live-confirm-stay><?php esc_html_e( 'Keep my run', 'nera-strikeawin' ); ?></button>
-				<button type="button" class="saw-live-confirm__go" data-saw-live-confirm-go><?php esc_html_e( 'End run anyway', 'nera-strikeawin' ); ?></button>
+				<button type="button" class="saw-live-confirm__stay" data-saw-live-confirm-stay><?php esc_html_e( 'Keep my quiz', 'nera-strikeawin' ); ?></button>
+				<button type="button" class="saw-live-confirm__go" data-saw-live-confirm-go><?php esc_html_e( 'End quiz anyway', 'nera-strikeawin' ); ?></button>
 			</div>
 		</div>
 	</div>

@@ -1576,7 +1576,7 @@ class Nera_SAW_Seeder {
 			'saw_wt_s2_title'      => __( 'Что вы получаете', 'nera-strikeawin' ),
 			'saw_wt_s2_body'       => __( 'Билеты приносят только правильные ответы, а сложные вопросы стоят дороже.', 'nera-strikeawin' ),
 			'saw_wt_s2_note'       => __( 'Ниже показан один пример набора. Каждый конкурс задаёт своё количество вопросов, уровни сложности и стоимость в билетах и показывает их на своей странице ещё до оплаты.', 'nera-strikeawin' ),
-			'saw_wt_s2_summary'    => __( 'В этом примере идеальный забег принесёт 25 билетов на уровне Standard и 150 на уровне Premium.', 'nera-strikeawin' ),
+			'saw_wt_s2_summary'    => __( 'В этом примере идеальный забег принесёт 25 билетов на уровне Classic и 150 на уровне Gold.', 'nera-strikeawin' ),
 			'saw_wt_s3_title'      => __( 'Попробуйте один вопрос', 'nera-strikeawin' ),
 			'saw_wt_s3_note'       => __( 'Без денег, без билетов, без риска. Этот вопрос по-настоящему сложный, как и в реальной игре.', 'nera-strikeawin' ),
 			'saw_wt_s3_question'   => __( 'На какой планете самые короткие сутки?', 'nera-strikeawin' ),
@@ -1838,8 +1838,8 @@ class Nera_SAW_Seeder {
 	 *
 	 * @param int $index       1-based competition index (for naming when seeding many).
 	 * @param int $max_tickets LFW maximum tickets (pool size / stock) for this product.
-	 * @param int $dist_min    Minimum random questions per level (quiz distribution).
-	 * @param int $dist_max    Maximum random questions per level (quiz distribution).
+	 * @param int $dist_min    Fewest questions on a used level (quiz distribution).
+	 * @param int $dist_max    Most questions on a used level (quiz distribution).
 	 * @return int Product ID.
 	 */
 	/**
@@ -2086,13 +2086,13 @@ class Nera_SAW_Seeder {
 			self::apply_lottery_meta( (int) $product_id, $max_tickets, $price, $now, $end );
 		}
 
-		// Distribution: 2 questions per level across the whole ladder.
-		// Random per-level quiz count in [dist_min, dist_max]; total varies.
+		// The default split, each used level held inside [dist_min, dist_max] so it
+		// never asks for more questions per level than were seeded.
 		$dist_min = max( 1, (int) $dist_min );
 		$dist_max = max( $dist_min, (int) $dist_max );
 		$distribution = array();
-		foreach ( Nera_SAW_Constants::ladder() as $level ) {
-			$distribution[ $level['key'] ] = wp_rand( $dist_min, $dist_max );
+		foreach ( Nera_SAW_Competition_Config::default_distribution() as $key => $count ) {
+			$distribution[ $key ] = $count > 0 ? min( $dist_max, max( $dist_min, $count ) ) : 0;
 		}
 
 		$config = wp_parse_args(

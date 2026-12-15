@@ -88,6 +88,17 @@ class Nera_SAW_Language {
 	}
 
 	/**
+	 * The pay sheet is drawn, and posts its order, over AJAX, where no screen check
+	 * holds; both requests carry `saw_basket`.
+	 *
+	 * @return bool
+	 */
+	protected static function is_pay_sheet_request() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- choosing display strings, not acting on input.
+		return isset( $_REQUEST['saw_basket'] ) && '1' === (string) $_REQUEST['saw_basket'];
+	}
+
+	/**
 	 * Hooks.
 	 */
 	public static function init() {
@@ -112,6 +123,9 @@ class Nera_SAW_Language {
 			add_action( 'woocommerce_my_account_my_orders_column_order-date', array( __CLASS__, 'order_date_column' ) );
 			add_filter( 'gettext', array( __CLASS__, 'translate_responsible_play_strings' ), 10, 3 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_complaints_strings' ), 10, 3 );
+			add_filter( 'fluentform/rendering_form', array( __CLASS__, 'translate_complaints_form' ) );
+			add_filter( 'fluentform/validations', array( __CLASS__, 'translate_complaints_validations' ), 10, 2 );
+			add_filter( 'fluentform/submission_message_parse', array( __CLASS__, 'translate_complaints_confirmation' ), 10, 4 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_player_protection_strings' ), 10, 3 );
 			add_filter( 'gettext', array( __CLASS__, 'translate_wallet_strings' ), 10, 3 );
 			add_filter( 'woo_wallet_locate_template', array( __CLASS__, 'override_wallet_template' ), 99, 4 );
@@ -348,12 +362,139 @@ class Nera_SAW_Language {
 				// so only the day/days units need their own entries here.
 				'day'  => 'день',
 				'days' => 'дней',
+				'working day'   => 'рабочий день',
+				'working days'  => 'рабочих дней',
+				'Full response' => 'Полный ответ',
 				'We aim to acknowledge your complaint within %1$d working %2$s and provide a full response within %3$d working %4$s.'
 					=> 'Мы стремимся подтвердить получение вашей жалобы в течение %1$d рабочих %2$s и дать полный ответ в течение %3$d рабочих %4$s.',
 			);
 		}
 
 		return isset( $ru[ $original ] ) ? $ru[ $original ] : $translated;
+	}
+
+	/**
+	 * Russian for the complaints Fluent Form. Its labels and messages are
+	 * saved form content, so `gettext` never sees them.
+	 *
+	 * @return array English => Russian.
+	 */
+	private static function complaints_form_strings() {
+		return array(
+			'First Name'                  => 'Имя',
+			'Last Name'                   => 'Фамилия',
+			'Email Address'               => 'Адрес email',
+			'Your email address'          => 'Ваш email',
+			'Phone Number'                => 'Номер телефона',
+			'Your phone number'           => 'Ваш номер телефона',
+			'Order or competition reference' => 'Номер заказа или конкурса',
+			'e.g. 12345 or COMP-2026-001' => 'например, 12345 или COMP-2026-001',
+			'Enter the order number or competition reference related to your complaint, if applicable.'
+				=> 'Укажите номер заказа или конкурса, связанного с жалобой, если применимо.',
+			'Complaint Category'          => 'Категория жалобы',
+			'Please select the category that best describes your complaint.'
+				=> 'Выберите категорию, которая лучше всего описывает вашу жалобу.',
+			'- Select a category -'       => '- Выберите категорию -',
+			'Payment'                     => 'Оплата',
+			'Prize'                       => 'Приз',
+			'Conduct'                     => 'Поведение компании',
+			'Technical'                   => 'Техническая проблема',
+			'Other'                       => 'Другое',
+			'Your complaint'              => 'Ваша жалоба',
+			'Please describe your complaint in as much detail as possible.'
+				=> 'Опишите вашу жалобу как можно подробнее.',
+			'Submit Complaint'            => 'Отправить жалобу',
+			'This field is required'      => 'Это поле обязательно для заполнения',
+			'Email address is required'   => 'Укажите адрес email',
+			'Please enter a valid email address' => 'Введите корректный адрес email',
+			'Please select a complaint category' => 'Выберите категорию жалобы',
+			'Please describe your complaint'     => 'Опишите вашу жалобу',
+			'Thank you for your message. We will get in touch with you shortly'
+				=> 'Спасибо за ваше сообщение. Мы свяжемся с вами в ближайшее время',
+		);
+	}
+
+	/**
+	 * Whether this is the complaints form being served in Russian.
+	 *
+	 * @param object $form Fluent Forms form row.
+	 * @return bool
+	 */
+	private static function is_russian_complaints_form( $form ) {
+		return 'ru' === self::current()
+			&& class_exists( 'Nera_CMP_Settings' )
+			&& (int) $form->id === Nera_CMP_Settings::form_id();
+	}
+
+	/**
+	 * Translate the visible text of the complaints form. Field names and
+	 * option values stay English, so stored complaints are unchanged.
+	 *
+	 * @param object $form Fluent Forms form, fields decoded.
+	 * @return object
+	 */
+	public static function translate_complaints_form( $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) || ! is_array( $form->fields ) ) {
+			return $form;
+		}
+
+		$ru     = self::complaints_form_strings();
+		$fields = $form->fields;
+
+		array_walk_recursive(
+			$fields,
+			static function ( &$value, $key ) use ( $ru ) {
+				if ( in_array( $key, array( 'label', 'placeholder', 'help_message', 'message', 'text' ), true ) && is_string( $value ) && isset( $ru[ $value ] ) ) {
+					$value = $ru[ $value ];
+				}
+			}
+		);
+
+		$form->fields = $fields;
+
+		return $form;
+	}
+
+	/**
+	 * Translate the errors the server returns for the complaints form.
+	 *
+	 * @param array  $validations Rules, then messages.
+	 * @param object $form        Fluent Forms form.
+	 * @return array
+	 */
+	public static function translate_complaints_validations( $validations, $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) || empty( $validations[1] ) ) {
+			return $validations;
+		}
+
+		$ru = self::complaints_form_strings();
+
+		foreach ( $validations[1] as $rule => $message ) {
+			if ( is_string( $message ) && isset( $ru[ $message ] ) ) {
+				$validations[1][ $rule ] = $ru[ $message ];
+			}
+		}
+
+		return $validations;
+	}
+
+	/**
+	 * Translate the message shown after the complaints form is sent.
+	 *
+	 * @param string $message   Confirmation message.
+	 * @param int    $insert_id Submission ID.
+	 * @param array  $data      Submitted data.
+	 * @param object $form      Fluent Forms form.
+	 * @return string
+	 */
+	public static function translate_complaints_confirmation( $message, $insert_id, $data, $form ) {
+		if ( ! self::is_russian_complaints_form( $form ) ) {
+			return $message;
+		}
+
+		$ru = self::complaints_form_strings();
+
+		return isset( $ru[ $message ] ) ? $ru[ $message ] : $message;
 	}
 
 	/**
@@ -1104,7 +1245,7 @@ class Nera_SAW_Language {
 		if ( 'nera-spending-limit' !== $domain || is_admin() || 'ru' !== self::current() ) {
 			return $translated;
 		}
-		if ( ! self::is_account_screen() ) {
+		if ( ! self::is_account_screen() && ! self::is_pay_sheet_request() ) {
 			return $translated;
 		}
 
@@ -1398,7 +1539,7 @@ class Nera_SAW_Language {
 				'1 month'  => '1 месяц',
 				'3 months' => '3 месяца',
 				'6 months' => '6 месяцев',
-				'Or enter a custom number of days (1 to 183):' => 'Или укажите своё количество дней (от 1 до 183):',
+				'Or enter a custom number of days (1–183):' => 'Или укажите своё количество дней (от 1 до 183):',
 				'e.g. 14' => 'например, 14',
 				'Pause my account' => 'Поставить аккаунт на паузу',
 				'Longer suspension' => 'Длительная блокировка',
@@ -1756,18 +1897,18 @@ class Nera_SAW_Language {
 			return $translated;
 		}
 
-		// Russian has three forms (1 забег, 2 забега, 5 забегов); the map below holds
+		// Russian has three forms (1 квиз, 2 квиза, 5 квизов); the map below holds
 		// one string per English form, so the counted nouns are chosen here by number.
 		$forms = array(
-			'%s run'    => '%s забег|%s забега|%s забегов',
+			'%s quiz'    => '%s квиз|%s квиза|%s квизов',
 			'%s ticket' => '%s билет|%s билета|%s билетов',
 			'%s ticket each'                   => '%s билет за каждый|%s билета за каждый|%s билетов за каждый',
-			'Perfect run: %s ticket'           => 'Идеальный забег: %s билет|Идеальный забег: %s билета|Идеальный забег: %s билетов',
+			'Perfect score: %s ticket'           => 'Идеальный результат: %s билет|Идеальный результат: %s билета|Идеальный результат: %s билетов',
 			'%s question'                      => '%s вопрос|%s вопроса|%s вопросов',
 			'%s question · mixed difficulty'   => '%s вопрос · смешанная сложность|%s вопроса · смешанная сложность|%s вопросов · смешанная сложность',
 			'%d ticket per correct answer'     => '%d билет за правильный ответ|%d билета за правильный ответ|%d билетов за правильный ответ',
 			'%d ticket' => '%d билет|%d билета|%d билетов',
-			'%d run'    => '%d забег|%d забега|%d забегов',
+			'%d quiz'    => '%d квиз|%d квиза|%d квизов',
 		);
 		if ( isset( $forms[ $single ] ) ) {
 			return self::ru_plural_form( (int) $number, $forms[ $single ] );
@@ -1817,8 +1958,8 @@ class Nera_SAW_Language {
 				'This competition has closed.'           => 'Этот конкурс закрыт.',
 				'See what is open'                       => 'Посмотреть открытые конкурсы',
 				'%1$s &middot; tickets &times;%2$d'      => '%1$s &middot; билетов &times;%2$d',
-				'Perfect run: %s ticket'                 => 'Идеальный забег: %s билет',
-				'Perfect run: %s tickets'                => 'Идеальный забег: %s билетов',
+				'Perfect score: %s ticket'                 => 'Идеальный результат: %s билет',
+				'Perfect score: %s tickets'                => 'Идеальный результат: %s билетов',
 				'%1$s questions, %2$d seconds each.'     => '%1$s вопросов, по %2$d секунд на каждый.',
 				'%1$s questions, %2$s stages'            => '%1$s вопросов, %2$s этапов',
 				'%s questions, in random order'          => '%s вопросов, в случайном порядке',
@@ -1840,22 +1981,39 @@ class Nera_SAW_Language {
 				// JSON keys not yet wired anywhere in this codebase.
 				'All entries'                              => 'Все участия',
 				'How to earn tickets'                      => 'Как получить билеты',
-				'Use a run'                                 => 'Используйте попытку',
+				'Use a quiz'                                 => 'Используйте квиз',
 				'Answer every question in the quiz'        => 'Ответьте на каждый вопрос',
 				'Player tip'                                => 'Совет игроку',
 				'Stay on this page while you play'         => 'Оставайтесь на этой странице во время игры',
 				// "My runs & tickets" account page (client findings #2/#45/#46).
 				'Ready to play'                             => 'Готово к игре',
 				'Completed'                                  => 'Завершено',
-				'Your runs, tickets and draw results will appear here.'
-					=> 'Здесь появятся ваши попытки, билеты и результаты розыгрышей.',
+				'Your quizzes, tickets and draw results will appear here.'
+					=> 'Здесь появятся ваши квизы, билеты и результаты розыгрышей.',
 				// My Account hub rebuild (client findings #2/#45/#46) —
 				// menu-item labels for the three new account endpoints, plus
 				// the hub screen's own stat tiles and back link.
-				'My runs & tickets'                         => 'Мои забеги и билеты',
+				'My tickets'                         => 'Мои билеты',
+				'No quizzes found.' => 'Квизы не найдены.',
+				'Up to %d tickets per quiz' => 'До %d билетов за квиз',
+				'quizzes' => 'квизов',
+				'This quiz was closed after it was interrupted. Please contact support and we will restore it.' => 'Этот квиз был закрыт после прерывания. Свяжитесь с поддержкой, и мы его восстановим.',
+				'Start the quiz' => 'Начать квиз',
+				'Each quiz is played in full. Pick the tier you entered with.' => 'Каждый квиз проходится до конца. Выберите уровень, с которым вы участвуете.',
+				'Your quiz is still starting. Please try again.' => 'Ваш квиз ещё запускается. Попробуйте ещё раз.',
+				'You have no quizzes left for this tier. Buy an entry to play.' => 'На этом уровне у вас не осталось квизов. Купите участие, чтобы играть.',
+				'There is no quiz to continue.' => 'Нет квиза, который можно продолжить.',
+				'We could not bring your quiz back. Please try again.' => 'Не удалось вернуть ваш квиз. Попробуйте ещё раз.',
+				'This quiz is not finished yet.' => 'Этот квиз ещё не завершён.',
+				'Quiz not found.' => 'Квиз не найден.',
+				'Not your quiz.' => 'Это не ваш квиз.',
+				'This is not your quiz.' => 'Это не ваш квиз.',
+				'Only a finished quiz can be shared.' => 'Поделиться можно только завершённым квизом.',
+				'Sorry, this competition does not have enough tickets left to cover that many quizzes at this tier. Try a smaller quantity, another tier, or check back once the draw refreshes.' => 'К сожалению, в этом конкурсе не осталось столько билетов для такого числа квизов на этом уровне. Выберите меньшее количество, другой уровень или загляните позже, когда розыгрыш обновится.',
+				'Sorry, %s no longer has enough tickets left for the quizzes in your basket. Please lower the quantity or remove it to continue.' => 'К сожалению, в конкурсе %s больше не хватает билетов для квизов в вашей корзине. Уменьшите количество или удалите его, чтобы продолжить.',
 				'Draw results'                              => 'Результаты розыгрышей',
 				'Responsible play'                          => 'Ответственная игра',
-				'Runs unplayed'                              => 'Неиспользованные забеги',
+				'Quizzes unplayed'                              => 'Несыгранные квизы',
 				'Tickets live'                               => 'Активные билеты',
 				'Account'                                    => 'Аккаунт',
 				'Log out'                                    => 'Выйти',
@@ -1877,11 +2035,11 @@ class Nera_SAW_Language {
 				'difficulty bands'                        => 'уровней сложности',
 				'%s question'                             => '%s вопрос',
 				'%s questions'                            => '%s вопросов',
-				'Perfect run, %s'                         => 'Идеальный забег, %s',
+				'Perfect score, %s'                         => 'Идеальный результат, %s',
 				// Before-you-pay.
 				'%1$s tier · tickets ×%2$d · %3$s'       => '%1$s · билетов ×%2$d · %3$s',
-				'%s run'                                   => '%s забег',
-				'%s runs'                                  => '%s забегов',
+				'%s quiz'                                   => '%s квиз',
+				'%s quizzes'                                  => '%s квизов',
 				'Questions'                               => 'Вопросы',
 				'%1$s, in %2$s stages'                   => '%1$s, в %2$s этапах',
 				'Timer'                                    => 'Таймер',
@@ -1893,44 +2051,44 @@ class Nera_SAW_Language {
 				'Country'                                  => 'Страна',
 				'I am over 18 and agree to the terms and conditions.' => 'Мне есть 18 лет, и я принимаю правила и условия.',
 				'I am 18 or over and accept the terms and conditions and the competition rules.' => 'Мне есть 18 лет, и я принимаю условия и правила конкурса.',
-				'Each run is one quiz. Correct answers earn tickets in the draw.' => 'Каждый забег, это одна викторина. Правильные ответы приносят билеты в розыгрыше.',
-				'Each run is one quiz against the clock. Every correct answer earns tickets in this draw.' => 'Каждый забег, это одна викторина на время. Каждый правильный ответ приносит билеты в этом розыгрыше.',
+				'Correct answers in each quiz earn tickets in the draw.' => 'Верные ответы в каждом квизе приносят билеты в розыгрыше.',
+				'Each quiz is played against the clock. Every correct answer earns tickets in this draw.' => 'Каждый квиз идёт на время. Каждый правильный ответ приносит билеты в этом розыгрыше.',
 				'Tap an answer to lock it in. There is no second tap, so choose with care.' => 'Нажмите на ответ, чтобы зафиксировать его. Второго нажатия нет, поэтому выбирайте внимательно.',
-				'Every correct answer earns tickets in this draw. One order can include several runs, and each run adds its tickets to the same entry.' => 'Каждый правильный ответ приносит билеты в этом розыгрыше. В один заказ можно включить несколько забегов, и билеты каждого забега попадают в одно и то же участие.',
-				'Refreshing, using the back button, or leaving mid-run will ask you to confirm. The countdown keeps running on the server, so time you spend away still counts.' => 'При обновлении страницы, нажатии «Назад» или выходе посреди забега вас попросят подтвердить действие. Обратный отсчёт идёт на сервере, поэтому время вне страницы тоже засчитывается.',
+				'Every correct answer earns tickets in this draw. One order can include several quizzes, and each quiz adds its tickets to the same entry.' => 'Каждый правильный ответ приносит билеты в этом розыгрыше. В один заказ можно включить несколько квизов, и билеты каждого квиза попадают в одно и то же участие.',
+				'Refreshing, using the back button, or leaving mid-quiz will ask you to confirm. The countdown keeps running on the server, so time you spend away still counts.' => 'При обновлении страницы, нажатии «Назад» или выходе посреди квиза вас попросят подтвердить действие. Обратный отсчёт идёт на сервере, поэтому время вне страницы тоже засчитывается.',
 				'Tick both boxes to continue'             => 'Отметьте оба поля, чтобы продолжить',
 				'Tick the box to continue'                => 'Отметьте поле, чтобы продолжить',
-				'End run and see my results'               => 'Завершить забег и посмотреть результаты',
-				'If you close this window the run ends. Tickets you have already won are kept.' => 'Если вы закроете это окно, забег завершится. Уже выигранные билеты сохранятся.',
-				'End this run?'                            => 'Завершить этот забег?',
-				'Ending the run finishes it now. Tickets you have already won are kept. This cannot be undone.' => 'Завершение забега происходит сразу. Уже выигранные билеты сохранятся. Отменить это действие нельзя.',
-				'Keep my run'                              => 'Оставить мой забег',
-				'End run anyway'                           => 'Всё равно завершить забег',
-				'Your run was interrupted'                 => 'Ваш забег был прерван',
-				'Pick up where you left off. It is held for you until %s.' => 'Продолжите с того места, где остановились. Забег сохранён для вас до %s.',
+				'End quiz and see my results'               => 'Завершить квиз и посмотреть результаты',
+				'If you close this window the quiz ends. Tickets you have already won are kept.' => 'Если вы закроете это окно, квиз завершится. Уже выигранные билеты сохранятся.',
+				'End this quiz?'                            => 'Завершить этот квиз?',
+				'Ending the quiz finishes it now. Tickets you have already won are kept. This cannot be undone.' => 'Квиз завершится сразу. Уже выигранные билеты сохранятся. Отменить это действие нельзя.',
+				'Keep my quiz'                              => 'Вернуться к квизу',
+				'End quiz anyway'                           => 'Всё равно завершить квиз',
+				'Your quiz was interrupted'                 => 'Ваш квиз был прерван',
+				'Pick up where you left off. It is held for you until %s.' => 'Продолжите с того места, где остановились. Квиз сохранён для вас до %s.',
 				'OK'                                       => 'Хорошо',
-				'Run in progress'                          => 'Забег идёт',
-				'Continue your run'                        => 'Продолжить забег',
+				'Quiz in progress'                          => 'Квиз идёт',
+				'Continue your quiz'                        => 'Продолжить квиз',
 				'Pick up where you left off.'              => 'Продолжите с того места, где остановились.',
-				'Your run was interrupted. It is held for you until %s.' => 'Ваш забег прерван. Он сохранён для вас до %s.',
-				'You have a run in progress. Finish it before you start another.' => 'У вас идёт забег. Завершите его, прежде чем начинать новый.',
-				'Your last run was interrupted'            => 'Ваш последний забег был прерван',
-				'It has been closed. Contact support and we will restore it. Your other runs are unaffected.' => 'Он закрыт. Свяжитесь с поддержкой, и мы его восстановим. Остальные ваши забеги не затронуты.',
-				'Last run interrupted and closed'          => 'Последний забег прерван и закрыт',
-				'Runs interrupted'                         => 'Прерванных попыток',
-				'Most this run'                           => 'Максимум за забег',
+				'Your quiz was interrupted. It is held for you until %s.' => 'Ваш квиз прерван. Он сохранён для вас до %s.',
+				'You have a quiz in progress. Finish it before you start another.' => 'У вас идёт квиз. Завершите его, прежде чем начинать новый.',
+				'Your last quiz was interrupted'            => 'Ваш последний квиз был прерван',
+				'It has been closed. Contact support and we will restore it. Your other quizzes are unaffected.' => 'Он закрыт. Свяжитесь с поддержкой, и мы его восстановим. Остальные ваши квизы не затронуты.',
+				'Last quiz interrupted and closed'          => 'Последний квиз прерван и закрыт',
+				'Quizzes interrupted'                         => 'Прерванных квизов',
+				'Most this quiz'                           => 'Максимум за квиз',
 				// Play screen (before a run starts).
-				'Please <a href="%s">log in</a> to use your runs and earn tickets.'
-					=> 'Пожалуйста, <a href="%s">войдите</a>, чтобы использовать свои забеги и получать билеты.',
-				'No runs to play'                         => 'Нет доступных забегов',
-				'1 run to play'                            => '1 забег доступен',
-				'%d runs to play'                         => 'Доступно забегов: %d',
+				'Please <a href="%s">log in</a> to use your quizzes and earn tickets.'
+					=> 'Пожалуйста, <a href="%s">войдите</a>, чтобы играть в свои квизы и получать билеты.',
+				'No quizzes to play'                         => 'Нет квизов для игры',
+				'1 quiz to play'                            => '1 квиз доступен',
+				'%d quizzes to play'                         => 'Доступно квизов: %d',
 				'Play quiz'                                => 'Играть',
-				'Buy a run'                                => 'Купить забег',
-				'No runs left for this competition. <a href="%s">Buy an entry</a> to play.'
-					=> 'Забегов для этого конкурса не осталось. <a href="%s">Купите участие</a>, чтобы играть.',
+				'Buy a quiz'                                => 'Купить квиз',
+				'No quizzes left for this competition. <a href="%s">Buy an entry</a> to play.'
+					=> 'Квизов для этого конкурса не осталось. <a href="%s">Купите участие</a>, чтобы играть.',
 				// The quiz run app (src/App.vue), via Nera_SAW_Frontend's 'strings'.
-				'Loading your entry…'                     => 'Загружаем ваш забег…',
+				'Loading your entry…'                     => 'Загружаем вашу попытку…',
 				'View competition'                        => 'Смотреть конкурс',
 				'Play again'                               => 'Играть снова',
 				'Choose an answer, then confirm to lock it in.' => 'Выберите ответ, затем подтвердите, чтобы зафиксировать его.',
@@ -1953,14 +2111,14 @@ class Nera_SAW_Language {
 				'Leave anyway'                            => 'Всё равно уйти',
 				'Adding your tickets to the draw…'        => 'Добавляем ваши билеты в розыгрыш…',
 				'Your ticket numbers'                     => 'Номера ваших билетов',
-				'%d runs left for this competition'       => 'Осталось забегов для этого конкурса: %d',
-				'%d runs left on %s'                      => 'Забегов осталось: %d на уровне %s',
-				'%d run left on %s'                       => 'Забегов осталось: %d на уровне %s',
+				'%d quizzes left for this competition'       => 'Осталось квизов для этого конкурса: %d',
+				'%d quizzes left on %s'                      => 'Квизов осталось: %d на уровне %s',
+				'%d quiz left on %s'                       => 'Квизов осталось: %d на уровне %s',
 				'Enter for %1$s (%2$s)'                   => 'Участвовать за %1$s (%2$s)',
-				'%d run'                                  => 'забегов: %d',
-				'%d runs'                                 => 'забегов: %d',
-				'Fewer runs'                              => 'Меньше забегов',
-				'More runs'                               => 'Больше забегов',
+				'%d quiz'                                  => 'квизов: %d',
+				'%d quizzes'                                 => 'квизов: %d',
+				'Fewer quizzes'                              => 'Меньше квизов',
+				'More quizzes'                               => 'Больше квизов',
 				'Closed'                                  => 'Закрыто',
 				'%s left'                                 => 'Осталось %s',
 				'Time left'                               => 'Осталось времени',
@@ -1976,18 +2134,19 @@ class Nera_SAW_Language {
 				'Your wallet credit will be used first: %1$s from wallet, %2$s to your card' => 'Сначала будут использованы средства кошелька: %1$s с кошелька, %2$s с карты',
 				'Please confirm your age and the rules on the previous screen before you pay.' => 'Прежде чем платить, подтвердите возраст и правила на предыдущем экране.',
 				'Your basket has changed since this was opened. Check the new total, tick the box and pay again.' => 'Корзина изменилась с тех пор, как это окно было открыто. Проверьте новую сумму, отметьте галочку и оплатите снова.',
+				'Wallet top-ups are switched off.'        => 'Пополнение кошелька отключено.',
 				'You can top up at most %s at a time.'    => 'За один раз можно пополнить не более %s.',
 				'You have reached the daily top-up limit of %s. Please try again tomorrow.' => 'Вы достигли дневного лимита пополнения: %s. Попробуйте завтра.',
 				'The daily top-up limit is %1$s. You have topped up %2$s today, so you can add %3$s more.' => 'Дневной лимит пополнения: %1$s. Сегодня вы уже пополнили %2$s, поэтому можно добавить ещё %3$s.',
 				'Previous'                                => 'Назад',
 				'Next'                                    => 'Далее',
 				'%1$d to %2$d of %3$d'                       => '%1$d до %2$d из %3$d',
-				'Completed runs pages'                    => 'Страницы завершённых забегов',
+				'Completed quizzes pages'                    => 'Страницы завершённых квизов',
 				'We could not add your tickets right now.' => 'Не удалось добавить билеты прямо сейчас.',
 				'Try again'                                 => 'Повторить',
-				'Something went wrong. Please contact support and we will investigate and restore your run.'
-					=> 'Что-то пошло не так. Пожалуйста, свяжитесь с поддержкой, мы разберёмся и восстановим ваш забег.',
-				'Run reference'                           => 'Номер забега',
+				'Something went wrong. Please contact support and we will investigate and restore your quiz.'
+					=> 'Что-то пошло не так. Пожалуйста, свяжитесь с поддержкой, мы разберёмся и восстановим ваш квиз.',
+				'Quiz reference'                           => 'Номер квиза',
 				'Quiz language'                           => 'Язык викторины',
 				'Questions and answers will appear in this language' => 'Вопросы и ответы будут показаны на этом языке',
 				'Question %1$d of %2$d'                  => 'Вопрос %1$d из %2$d',
@@ -2007,11 +2166,11 @@ class Nera_SAW_Language {
 				'Getting serious'                           => 'Переходим к серьёзному',
 				'Into the hard part'                        => 'Самая сложная часть',
 				'Final stretch'                              => 'Финишная прямая',
-				'Run complete'                             => 'Забег завершён',
+				'Quiz complete'                             => 'Квиз завершён',
 				"You're in the draw"                      => 'Вы участвуете в розыгрыше',
 				'%1$d tickets banked from %2$d correct answers.' => 'Начислено билетов: %1$d за %2$d правильных ответов.',
-				'No tickets this run'                     => 'В этом забеге билетов нет',
-				'No tickets this run. No answer was correct before the clock ran out.' => 'Без билетов в этой попытке. Ни один ответ не был верным до истечения времени.',
+				'No tickets from this quiz'                     => 'Этот квиз не принёс билетов',
+				'No tickets from this quiz. No answer was correct before the clock ran out.' => 'Этот квиз не принёс билетов. Ни один ответ не был верным до истечения времени.',
 				'%1$d of %2$d correct, but not enough to bank a ticket.' => 'Правильных ответов: %1$d из %2$d, этого недостаточно для билета.',
 				'Score'                                     => 'Результат',
 				'%1$d of %2$d correct'                    => '%1$d из %2$d правильно',
@@ -2025,7 +2184,7 @@ class Nera_SAW_Language {
 				'No tickets were earned, so there is no entry in this draw, and no refund is due.'
 					=> 'Билеты не были начислены, поэтому участия в розыгрыше нет, и возврат средств не производится.',
 				'The draw closes %s.'                     => 'Розыгрыш закрывается %s.',
-				'Play another run'                        => 'Сыграть ещё один забег',
+				'Play another quiz'                        => 'Сыграть ещё раз',
 				'Back to competitions'                    => 'Назад к конкурсам',
 				'Enter another competition'                => 'Участвовать в другом конкурсе',
 				// Result-screen overlays (templates/standalone/result-screen/*.php) —
@@ -2087,16 +2246,16 @@ class Nera_SAW_Language {
 				// has supplied Russian in the dev-build JSON file (these are
 				// exact matches, not this plugin's own translation).
 				'Tier'                  => 'Уровень',
-				'%1$s to %2$s / run'     => 'от %1$s до %2$s / забег',
-				' / run'                => ' / попытка',
+				'%1$s to %2$s / quiz'     => 'от %1$s до %2$s / квиз',
+				' / quiz'                => ' / квиз',
 				// class-product-frontend.php's tier-picker widget (JS i18n
 				// via wp_localize_script) — no leading space, a different
 				// call site than the two above.
-				'/ run'                 => '/ попытка',
-				'Runs purchased'        => 'Куплено попыток',
-				'Runs in progress'      => 'Попыток в процессе',
-				'Runs completed'        => 'Сыграно попыток',
-				'Runs remaining'        => 'Осталось попыток',
+				'/ quiz'                 => '/ квиз',
+				'Quizzes purchased'        => 'Куплено квизов',
+				'Quizzes in progress'      => 'Квизов в процессе',
+				'Quizzes completed'        => 'Сыграно квизов',
+				'Quizzes remaining'        => 'Осталось квизов',
 				// Standalone-section page titles for the 5 new legal/help
 				// child pages (class-standalone-legal-pages.php) — these use
 				// this plugin's own 'nera-strikeawin' domain since the

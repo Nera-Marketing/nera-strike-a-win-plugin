@@ -1313,14 +1313,17 @@ class Nera_SAW_Standalone_Basket {
 			'billing_first_name' => $customer ? $customer->get_billing_first_name() : '',
 			'billing_last_name'  => $customer ? $customer->get_billing_last_name() : '',
 			'billing_email'      => $customer ? $customer->get_billing_email() : '',
+			'billing_phone'      => $customer ? $customer->get_billing_phone() : '',
 			'billing_country'    => $customer ? $customer->get_billing_country() : '',
 		);
 
-		// A player who never checked out has no billing name or email yet; the account's own stand in.
+		// A player who never checked out has no billing name, email or mobile yet; the account's
+		// own, and the number given at the free sign-up, stand in.
 		$fallback = array(
 			'billing_first_name' => $user->first_name,
 			'billing_last_name'  => $user->last_name,
 			'billing_email'      => $user->user_email,
+			'billing_phone'      => get_user_meta( $user->ID, Nera_SAW_Free_Signup::META_PHONE, true ),
 		);
 		foreach ( $fallback as $key => $value ) {
 			if ( '' === (string) $values[ $key ] ) {
@@ -1337,7 +1340,7 @@ class Nera_SAW_Standalone_Basket {
 	 * Field names are WooCommerce's, so Pay posts them to the checkout as they are.
 	 *
 	 * @param int $competition_id The basket entry's competition.
-	 * @return array[] Each: name, label, type (text|email|select), value, required, autocomplete, options (select only).
+	 * @return array[] Each: name, label, type (text|email|tel|select), value, required, autocomplete, options (select only).
 	 */
 	public static function pay_sheet_fields( $competition_id ) {
 		$values = self::pay_sheet_billing();
@@ -1364,6 +1367,20 @@ class Nera_SAW_Standalone_Basket {
 				'type'         => 'email',
 				'required'     => true,
 				'autocomplete' => 'email',
+			),
+			array(
+				'name'         => 'billing_phone',
+				'label'        => Nera_SAW_I18n::t( 'Mobile / WhatsApp number' ),
+				'type'         => 'tel',
+				'required'     => true,
+				'autocomplete' => 'tel-national',
+				// The free sign-up's phone field: a country-code picker beside the number, and its hint.
+				'country'      => array(
+					'name'    => Nera_SAW_Checkout::ARG_PHONE_COUNTRY,
+					'label'   => Nera_SAW_I18n::t( 'Country code' ),
+					'options' => Nera_SAW_Free_Signup::dial_codes(),
+				),
+				'hint'         => Nera_SAW_I18n::t( 'We’ll use this number to contact you if you win.' ),
 			),
 		);
 
@@ -1393,6 +1410,9 @@ class Nera_SAW_Standalone_Basket {
 			if ( 'select' === $field['type'] && ! isset( $field['options'][ $fields[ $i ]['value'] ] ) ) {
 				$fields[ $i ]['value'] = Nera_SAW_Checkout::DEFAULT_COUNTRY;
 			}
+			if ( isset( $field['country'] ) ) {
+				list( $fields[ $i ]['country']['value'], $fields[ $i ]['value'] ) = Nera_SAW_Free_Signup::split_phone( $fields[ $i ]['value'] );
+			}
 
 			/* translators: %s: field name */
 			$label = sprintf( _x( 'Billing %s', 'checkout-validation', 'woocommerce' ), isset( $wc_fields[ $field['name'] ]['label'] ) ? $wc_fields[ $field['name'] ]['label'] : $field['label'] );
@@ -1406,6 +1426,7 @@ class Nera_SAW_Standalone_Basket {
 				'required' => $plain( apply_filters( 'woocommerce_checkout_required_field_notice', sprintf( __( '%s is a required field.', 'woocommerce' ), $bold ), $label, $field['name'] ) ),
 				/* translators: %s: email address */
 				'email'    => 'email' === $field['type'] ? $plain( sprintf( __( '%s is not a valid email address.', 'woocommerce' ), $bold ) ) : '',
+				'phone'    => 'tel' === $field['type'] ? Nera_SAW_I18n::t( 'Enter a valid mobile number.' ) : '',
 			);
 		}
 

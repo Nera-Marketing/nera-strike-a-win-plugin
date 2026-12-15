@@ -610,17 +610,32 @@ class Nera_SAW_Competition_Admin {
 		// price/multiplier/ceiling means "inherit the global value".
 		$tier_overrides = array();
 		$posted_ov      = (array) ( $_POST['saw_tier_ov'] ?? array() );
+		$is_free        = ! empty( $_POST['saw_is_free'] );
+		$price_refused  = false;
 		foreach ( Nera_SAW_Constants::global_tiers() as $g ) {
 			$key = (string) $g['key'];
 			$row = isset( $posted_ov[ $key ] ) && is_array( $posted_ov[ $key ] ) ? $posted_ov[ $key ] : array();
 			$ov  = array( 'enabled' => ! empty( $row['enabled'] ) );
 			foreach ( array( 'price', 'multiplier', 'ceiling' ) as $field ) {
 				$val = isset( $row[ $field ] ) ? trim( (string) $row[ $field ] ) : '';
+				if ( '' !== $val && 'price' === $field && ! $is_free ) {
+					$old = isset( $existing['tier_overrides'][ $key ]['price'] ) ? (float) $existing['tier_overrides'][ $key ]['price'] : null;
+					if ( ! Nera_SAW_Constants::quiz_price_allowed( (float) $val, $old ) ) {
+						$price_refused = true;
+						if ( null !== $old ) {
+							$ov['price'] = $old;
+						}
+						continue;
+					}
+				}
 				if ( '' !== $val ) {
 					$ov[ $field ] = 'price' === $field ? (float) $val : max( ( 'multiplier' === $field ? 1 : 0 ), (int) $val );
 				}
 			}
 			$tier_overrides[ $key ] = $ov;
+		}
+		if ( $price_refused && class_exists( 'WC_Admin_Meta_Boxes' ) ) {
+			WC_Admin_Meta_Boxes::add_error( Nera_SAW_Constants::quiz_price_refused_message() );
 		}
 
 		$quiz_type    = isset( $_POST['saw_quiz_type'] ) ? sanitize_key( wp_unslash( $_POST['saw_quiz_type'] ) ) : 'per_question';

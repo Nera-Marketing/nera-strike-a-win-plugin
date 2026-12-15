@@ -125,8 +125,8 @@ class Nera_SAW_Product_Frontend {
 				'playUrl'       => nera_saw_get_play_url( $competition_id ),
 				'i18n'          => array(
 					'chooseTier'   => __( 'Choose your entry tier', 'nera-strikeawin' ),
-					'runs'         => __( 'runs', 'nera-strikeawin' ),
-					'perRun'       => __( '/ run', 'nera-strikeawin' ),
+					'runs'         => __( 'quizzes', 'nera-strikeawin' ),
+					'perRun'       => __( '/ quiz', 'nera-strikeawin' ),
 					'upTo'         => __( 'up to %d tickets', 'nera-strikeawin' ),
 					'total'        => __( 'Total', 'nera-strikeawin' ),
 					'addToCart'    => __( 'Add to cart', 'nera-strikeawin' ),
@@ -136,8 +136,8 @@ class Nera_SAW_Product_Frontend {
 					'viewCart'     => __( 'View cart', 'nera-strikeawin' ),
 					'loginToBuy'   => __( 'Log in to enter', 'nera-strikeawin' ),
 					'closed'       => __( 'Competition closed', 'nera-strikeawin' ),
-					'runsToPlay'   => __( '%d runs to play', 'nera-strikeawin' ),
-					'runToPlay'    => __( '1 run to play', 'nera-strikeawin' ),
+					'runsToPlay'   => __( '%d quizzes to play', 'nera-strikeawin' ),
+					'runToPlay'    => __( '1 quiz to play', 'nera-strikeawin' ),
 					'playQuiz'     => __( 'Play quiz', 'nera-strikeawin' ),
 				),
 			)
@@ -162,7 +162,7 @@ class Nera_SAW_Product_Frontend {
 		}
 		return sprintf(
 			/* translators: %d: maximum tickets a perfect run can win at this tier. */
-			__( 'Up to %d tickets per run', 'nera-strikeawin' ),
+			__( 'Up to %d tickets per quiz', 'nera-strikeawin' ),
 			(int) $max
 		);
 	}

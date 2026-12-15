@@ -83,7 +83,7 @@ class Nera_SAW_Frontend {
 		if ( ! is_user_logged_in() ) {
 			$inner = '<div class="saw-login-card"><p class="saw-login-text">' . sprintf(
 				/* translators: %s login url */
-				wp_kses_post( __( 'Please <a href="%s">log in</a> to use your runs and earn tickets.', 'nera-strikeawin' ) ),
+				wp_kses_post( __( 'Please <a href="%s">log in</a> to use your quizzes and earn tickets.', 'nera-strikeawin' ) ),
 				esc_url( wp_login_url( get_permalink() ) )
 			) . '</p></div>';
 
@@ -129,7 +129,7 @@ class Nera_SAW_Frontend {
 			self::render_hub(),
 			array(
 				'title' => Nera_SAW_I18n::t( 'Your [BRAND] entries' ),
-				'intro' => Nera_SAW_I18n::t( 'Each run is one quiz. Correct answers earn tickets in the draw.' ),
+				'intro' => Nera_SAW_I18n::t( 'Correct answers in each quiz earn tickets in the draw.' ),
 			)
 		);
 	}
@@ -224,7 +224,7 @@ class Nera_SAW_Frontend {
 
 		// The quiz bar and the playing-for banner: the competition's name, prize
 		// photo and market value (already formatted, empty when not set), and each
-		// tier's label and multiplier keyed by tier key ("Quiz 1 of 3 · Premium ×10").
+		// tier's label and multiplier keyed by tier key ("Quiz 1 of 3 · Gold ×6").
 		$quiz_competition = array(
 			'name'  => '',
 			'value' => '',
@@ -329,7 +329,7 @@ class Nera_SAW_Frontend {
 				// Client finding #38: "1 runs left" — n_template() (not t())
 				// so English picks its own two-form plural the same way
 				// App.vue's fmt()/pickPluralForm() already does for Russian.
-				'runsRemaining'      => Nera_SAW_I18n::n_template( '%d run left for this competition', '%d runs left for this competition' ),
+				'runsRemaining'      => Nera_SAW_I18n::n_template( '%d quiz left for this competition', '%d quizzes left for this competition' ),
 				// The client's supplied Russian combines both counts into one
 				// sentence, plural-aware on the FIRST count only — n_template()
 				// now gives English that same (shared, not independent) plural
@@ -338,15 +338,15 @@ class Nera_SAW_Frontend {
 				// either way; n != n2 inherits the same one-shared-form
 				// limitation the supplied Russian already has, unchanged).
 				'runsRemainingCombined' => Nera_SAW_I18n::n_template(
-					'{n} run left for this competition · {n2} run left on {tier}',
-					'{n} runs left for this competition · {n2} runs left on {tier}'
+					'{n} quiz left for this competition · {n2} quiz left on {tier}',
+					'{n} quizzes left for this competition · {n2} quizzes left on {tier}'
 				),
 				'ticketsMintError'   => __( 'We could not add your tickets right now.', 'nera-strikeawin' ),
 				'retryTickets'       => __( 'Try again', 'nera-strikeawin' ),
 				'tryAgain'           => __( 'Try again', 'nera-strikeawin' ),
-				'errorContactAdmin'  => __( 'Something went wrong. Please contact support and we will investigate and restore your run.', 'nera-strikeawin' ),
-				'runRef'             => __( 'Run reference', 'nera-strikeawin' ),
-				'runClosed'          => __( 'This run was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
+				'errorContactAdmin'  => __( 'Something went wrong. Please contact support and we will investigate and restore your quiz.', 'nera-strikeawin' ),
+				'runRef'             => __( 'Quiz reference', 'nera-strikeawin' ),
+				'runClosed'          => __( 'This quiz was closed after it was interrupted. Please contact support and we will restore it.', 'nera-strikeawin' ),
 				// Quiz language screen.
 				'quizLanguageTitle'  => __( 'Quiz language', 'nera-strikeawin' ),
 				'quizLanguageIntro'  => __( 'Questions and answers will appear in this language', 'nera-strikeawin' ),
@@ -356,7 +356,7 @@ class Nera_SAW_Frontend {
 				// stage bar and stage-break screen, shown only when more than
 				// one run was bought in the same purchase (App.vue's own
 				// runTotal > 1 check).
-				'runOfTotal'         => Nera_SAW_I18n::t( 'Run {n} of {total}' ),
+				'runOfTotal'         => Nera_SAW_I18n::t( 'Quiz {n} of {total}' ),
 				// Was two separate keys ('worthTicket'/'worthTickets') picked by a
 				// ternary in the template; one pipe-template now covers both,
 				// English two-form or Russian three-form, same as every other
@@ -392,14 +392,14 @@ class Nera_SAW_Frontend {
 				'stageBreakHeadline_4' => Nera_SAW_I18n::t( 'Getting tough' ),
 				'stageBreakHeadline_5' => Nera_SAW_I18n::t( 'The final stretch' ),
 				// Results.
-				'runComplete'        => Nera_SAW_I18n::t( 'Run complete' ),
+				'runComplete'        => Nera_SAW_I18n::t( 'Quiz complete' ),
 				'inTheDrawTitle'     => Nera_SAW_I18n::t( "You're in the draw" ),
 				// English singular/plural are the same text here, same as this
 				// string's own pre-existing (unpluralized) English behaviour —
 				// only the Russian side needs the real one/few/many distinction.
 				'inTheDrawSubtitle'  => Nera_SAW_I18n::n_template( '{t} tickets banked from {c} correct answers.', '{t} tickets banked from {c} correct answers.' ),
-				'zeroTicketsTitle'   => Nera_SAW_I18n::t( 'No tickets this run' ),
-				'zeroCorrectSubtitle' => __( 'No tickets this run. No answer was correct before the clock ran out.', 'nera-strikeawin' ),
+				'zeroTicketsTitle'   => Nera_SAW_I18n::t( 'No tickets from this quiz' ),
+				'zeroCorrectSubtitle' => __( 'No tickets from this quiz. No answer was correct before the clock ran out.', 'nera-strikeawin' ),
 				'zeroSomeCorrectSubtitle' => __( '%1$d of %2$d correct, but not enough to bank a ticket.', 'nera-strikeawin' ),
 				'scoreLabel'         => self::t_as( 'Score (result)', 'Score' ),
 				'scoreValue'         => Nera_SAW_I18n::t( '{c} of {total} correct' ),
@@ -430,8 +430,8 @@ class Nera_SAW_Frontend {
 				// Client finding #39: three distinct labels, not two — which
 				// one of the first pair shows depends on runs remaining
 				// (App.vue's own ternary), not on this run's ticket outcome.
-				'playAnotherRun'     => Nera_SAW_I18n::t( 'Play your next run' ),
-				'buyAnotherRun'      => Nera_SAW_I18n::t( 'Buy another run' ),
+				'playAnotherRun'     => Nera_SAW_I18n::t( 'Play your next quiz' ),
+				'buyAnotherRun'      => Nera_SAW_I18n::t( 'Buy another quiz' ),
 				'backToCompetitions' => Nera_SAW_I18n::t( 'Back to competitions' ),
 				'resultKicker'       => Nera_SAW_I18n::t( 'Challenge completed' ),
 				'resultHeadNone'     => Nera_SAW_I18n::t( 'No correct answers this time.' ),
@@ -631,10 +631,10 @@ class Nera_SAW_Frontend {
 			$live  = isset( $live_runs[ (int) $competition_id ] ) ? $live_runs[ (int) $competition_id ]['state'] : 'none';
 
 			if ( 'live' === $live ) {
-				$runs_text = __( 'Run in progress', 'nera-strikeawin' );
-				$cta_text  = __( 'Continue your run', 'nera-strikeawin' );
+				$runs_text = __( 'Quiz in progress', 'nera-strikeawin' );
+				$cta_text  = __( 'Continue your quiz', 'nera-strikeawin' );
 			} elseif ( 'closed' === $live ) {
-				$runs_text = __( 'Last run interrupted and closed', 'nera-strikeawin' );
+				$runs_text = __( 'Last quiz interrupted and closed', 'nera-strikeawin' );
 				$cta_text  = __( 'Open', 'nera-strikeawin' );
 			} else {
 				$runs_text = self::runs_label( $runs );
@@ -652,7 +652,7 @@ class Nera_SAW_Frontend {
 
 		if ( '' === $cards_html ) {
 			return self::notice(
-				Nera_SAW_I18n::t( 'No runs to play yet. Buy a run on a competition page and it appears here.' )
+				Nera_SAW_I18n::t( 'No quizzes to play yet. Buy a quiz on a competition page and it appears here.' )
 			);
 		}
 
@@ -725,15 +725,15 @@ class Nera_SAW_Frontend {
 		$html .= '<aside class="saw-guide" aria-labelledby="saw-guide-title">';
 		$html .= '<h3 id="saw-guide-title" class="saw-guide__title">' . esc_html__( 'How to earn tickets', 'nera-strikeawin' ) . '</h3>';
 		$html .= '<ol class="saw-guide__steps">';
-		$html .= '<li class="saw-guide__step"><span class="saw-guide__marker" aria-hidden="true">1</span><div><strong>' . esc_html__( 'Use a run', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Each run is one full quiz. Pick the tier you entered with.', 'nera-strikeawin' ) . '</p></div></li>';
+		$html .= '<li class="saw-guide__step"><span class="saw-guide__marker" aria-hidden="true">1</span><div><strong>' . esc_html__( 'Use a quiz', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Each quiz is played in full. Pick the tier you entered with.', 'nera-strikeawin' ) . '</p></div></li>';
 		$html .= '<li class="saw-guide__step"><span class="saw-guide__marker" aria-hidden="true">2</span><div><strong>' . esc_html__( 'Answer every question in the quiz', 'nera-strikeawin' ) . '</strong><p>' . esc_html( $timer_note ) . ' ' . esc_html__( 'Tap an answer to lock it in. There is no second tap, so choose with care.', 'nera-strikeawin' ) . '</p></div></li>';
-		$html .= '<li class="saw-guide__step saw-guide__step--stay"><span class="saw-guide__marker" aria-hidden="true">3</span><div><span class="saw-guide__tag">' . esc_html__( 'Player tip', 'nera-strikeawin' ) . '</span><strong>' . esc_html__( 'Stay on this page while you play', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Refreshing, using the back button, or leaving mid-run will ask you to confirm. The countdown keeps running on the server, so time you spend away still counts.', 'nera-strikeawin' ) . '</p></div></li>';
-		$html .= '<li class="saw-guide__step"><span class="saw-guide__marker" aria-hidden="true">4</span><div><strong>' . esc_html__( 'Tickets enter the draw', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Every correct answer earns tickets in this draw. One order can include several runs, and each run adds its tickets to the same entry.', 'nera-strikeawin' ) . '</p></div></li>';
+		$html .= '<li class="saw-guide__step saw-guide__step--stay"><span class="saw-guide__marker" aria-hidden="true">3</span><div><span class="saw-guide__tag">' . esc_html__( 'Player tip', 'nera-strikeawin' ) . '</span><strong>' . esc_html__( 'Stay on this page while you play', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Refreshing, using the back button, or leaving mid-quiz will ask you to confirm. The countdown keeps running on the server, so time you spend away still counts.', 'nera-strikeawin' ) . '</p></div></li>';
+		$html .= '<li class="saw-guide__step"><span class="saw-guide__marker" aria-hidden="true">4</span><div><strong>' . esc_html__( 'Tickets enter the draw', 'nera-strikeawin' ) . '</strong><p>' . esc_html__( 'Every correct answer earns tickets in this draw. One order can include several quizzes, and each quiz adds its tickets to the same entry.', 'nera-strikeawin' ) . '</p></div></li>';
 		$html .= '</ol></aside>';
 		$html .= '</div>';
 
 		$html .= '<section class="saw-tier-pick" aria-labelledby="saw-tier-pick-title">';
-		$html .= '<h3 id="saw-tier-pick-title" class="saw-tier-pick__title">' . esc_html__( 'Start a run', 'nera-strikeawin' ) . '</h3>';
+		$html .= '<h3 id="saw-tier-pick-title" class="saw-tier-pick__title">' . esc_html__( 'Start the quiz', 'nera-strikeawin' ) . '</h3>';
 		$html .= '<ul class="saw-tier-pick__list">';
 
 		$has_playable = false;
@@ -755,7 +755,7 @@ class Nera_SAW_Frontend {
 			$html .= '<span class="saw-tier-pick__label">' . esc_html( (string) $tier['label'] ) . '</span>';
 			$html .= '<span class="saw-tier-pick__runs">' . esc_html( self::runs_label( $runs ) ) . '</span>';
 			$html .= '</div>';
-			$html .= '<p class="saw-tier-pick__note">' . esc_html( sprintf( __( 'Up to %d tickets per run', 'nera-strikeawin' ), $max ) ) . '</p>';
+			$html .= '<p class="saw-tier-pick__note">' . esc_html( sprintf( __( 'Up to %d tickets per quiz', 'nera-strikeawin' ), $max ) ) . '</p>';
 
 			if ( $runs > 0 ) {
 				// In-page, token-gated Start (ADR 0007). The token is a per-user,
@@ -767,7 +767,7 @@ class Nera_SAW_Frontend {
 					. ' data-tier="' . esc_attr( $key ) . '"'
 					. ' data-nonce="' . esc_attr( $token ) . '">'
 					. esc_html__( 'Play quiz', 'nera-strikeawin' ) . '</button>';
-			} elseif ( ! $offered ) {
+			} elseif ( ! $offered || Nera_SAW_Competition_Config::is_free( $competition_id ) ) {
 				$html .= '<span class="saw-btn saw-btn-disabled">' . esc_html__( 'Unavailable', 'nera-strikeawin' ) . '</span>';
 			} else {
 				$buy_url = add_query_arg(
@@ -777,17 +777,17 @@ class Nera_SAW_Frontend {
 					),
 					function_exists( 'wc_get_cart_url' ) ? wc_get_cart_url() : $shop_url
 				);
-				$html .= '<a class="saw-btn saw-btn-ghost" href="' . esc_url( $buy_url ) . '">' . esc_html__( 'Buy a run', 'nera-strikeawin' ) . '</a>';
+				$html .= '<a class="saw-btn saw-btn-ghost" href="' . esc_url( $buy_url ) . '">' . esc_html__( 'Buy a quiz', 'nera-strikeawin' ) . '</a>';
 			}
 			$html .= '</li>';
 		}
 
 		$html .= '</ul>';
 
-		if ( ! $has_playable ) {
+		if ( ! $has_playable && ! Nera_SAW_Competition_Config::is_free( $competition_id ) ) {
 			$html .= '<p class="saw-tier-pick__empty">' . sprintf(
 				/* translators: %s competition page url */
-				wp_kses_post( __( 'No runs left for this competition. <a href="%s">Buy an entry</a> to play.', 'nera-strikeawin' ) ),
+				wp_kses_post( __( 'No quizzes left for this competition. <a href="%s">Buy an entry</a> to play.', 'nera-strikeawin' ) ),
 				esc_url( $shop_url )
 			) . '</p>';
 		}
@@ -865,7 +865,7 @@ class Nera_SAW_Frontend {
 	 */
 	private static function competition_hero( $product, $competition_id ) {
 		$title = $product ? $product->get_name() : get_the_title( (int) $competition_id );
-		$intro = __( 'Each run is one quiz against the clock. Every correct answer earns tickets in this draw.', 'nera-strikeawin' );
+		$intro = __( 'Each quiz is played against the clock. Every correct answer earns tickets in this draw.', 'nera-strikeawin' );
 
 		if ( $product ) {
 			$short = $product->get_short_description();
@@ -890,7 +890,7 @@ class Nera_SAW_Frontend {
 	private static function wrap_page_shell( $inner, array $hero = array() ) {
 		$badge = isset( $hero['badge'] ) ? (string) $hero['badge'] : __( '[BRAND]', 'nera-strikeawin' );
 		$title = isset( $hero['title'] ) ? (string) $hero['title'] : __( 'Play [BRAND]', 'nera-strikeawin' );
-		$intro = isset( $hero['intro'] ) ? (string) $hero['intro'] : __( 'Each run is one quiz. Correct answers earn tickets in the draw.', 'nera-strikeawin' );
+		$intro = isset( $hero['intro'] ) ? (string) $hero['intro'] : __( 'Correct answers in each quiz earn tickets in the draw.', 'nera-strikeawin' );
 
 		$html  = '<div class="saw-page">';
 		$html .= '<div class="saw-page-bg" aria-hidden="true"></div>';
@@ -1005,11 +1005,11 @@ class Nera_SAW_Frontend {
 	public static function runs_label( $runs ) {
 		$runs = (int) $runs;
 		if ( 1 === $runs ) {
-			return __( '1 run to play', 'nera-strikeawin' );
+			return __( '1 quiz to play', 'nera-strikeawin' );
 		}
 		return sprintf(
 			/* translators: %d run count */
-			__( '%d runs to play', 'nera-strikeawin' ),
+			__( '%d quizzes to play', 'nera-strikeawin' ),
 			$runs
 		);
 	}

@@ -105,6 +105,7 @@ class Nera_SAW_Plugin {
 		require_once $dir . 'class-referral.php';
 		require_once $dir . 'class-order-cta.php';
 		require_once $dir . 'class-integrations.php';
+		require_once $dir . 'class-spending-limit.php';
 		require_once $dir . 'class-seed-image.php';
 		require_once $dir . 'class-seeder.php';
 
@@ -164,6 +165,7 @@ class Nera_SAW_Plugin {
 		Nera_SAW_Referral::init();
 		Nera_SAW_Order_Cta::init();
 		Nera_SAW_Integrations::init();
+		Nera_SAW_Spending_Limit::init();
 		Nera_SAW_Catalogue_Isolation::init();
 		Nera_SAW_Router::init();
 		Nera_SAW_Standalone_Pages::init();

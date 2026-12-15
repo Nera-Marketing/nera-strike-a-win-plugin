@@ -121,7 +121,7 @@ if ( '' === $saw_row ) {
 	$saw_hub_rows = (array) apply_filters(
 		'nera_saw_account_hub_rows',
 		array(
-			'my-runs-tickets'  => __( 'My runs & tickets', 'nera-strikeawin' ),
+			'my-runs-tickets'  => __( 'My tickets', 'nera-strikeawin' ),
 			'draw-results'     => __( 'Draw results', 'nera-strikeawin' ),
 			'responsible-play' => __( 'Responsible play', 'nera-strikeawin' ),
 			'woo-wallet'       => __( 'Wallet', 'nera-strikeawin' ),
@@ -140,7 +140,7 @@ if ( '' === $saw_row ) {
 		<div class="saw-account-hub__stats">
 			<div class="saw-account-hub__stat">
 				<span class="saw-account-hub__stat-value"><?php echo esc_html( (string) $saw_runs_unplayed ); ?></span>
-				<span class="saw-account-hub__stat-label"><?php esc_html_e( 'Runs unplayed', 'nera-strikeawin' ); ?></span>
+				<span class="saw-account-hub__stat-label"><?php esc_html_e( 'Quizzes unplayed', 'nera-strikeawin' ); ?></span>
 			</div>
 			<div class="saw-account-hub__stat">
 				<span class="saw-account-hub__stat-value"><?php echo esc_html( (string) $saw_tickets_live ); ?></span>

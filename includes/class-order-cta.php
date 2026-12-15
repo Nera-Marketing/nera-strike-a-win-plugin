@@ -124,11 +124,11 @@ class Nera_SAW_Order_Cta {
 	private static function runs_label( $runs ) {
 		$runs = (int) $runs;
 		if ( 1 === $runs ) {
-			return __( '1 run to play', 'nera-strikeawin' );
+			return __( '1 quiz to play', 'nera-strikeawin' );
 		}
 		return sprintf(
 			/* translators: %d: run count */
-			__( '%d runs to play', 'nera-strikeawin' ),
+			__( '%d quizzes to play', 'nera-strikeawin' ),
 			$runs
 		);
 	}

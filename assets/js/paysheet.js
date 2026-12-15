@@ -182,6 +182,8 @@
 				text = input.getAttribute( 'data-saw-err-required' ) || input.validationMessage;
 			} else if ( ! empty && 'email' === input.type && ! input.checkValidity() ) {
 				text = input.getAttribute( 'data-saw-err-email' ) || input.validationMessage;
+			} else if ( ! empty && 'tel' === input.type && ! phoneValid( input ) ) {
+				text = input.getAttribute( 'data-saw-err-phone' ) || input.validationMessage;
 			}
 			if ( text ) {
 				mark( input, text );
@@ -192,6 +194,42 @@
 			first.focus();
 		}
 		return ! first;
+	}
+
+	// The free sign-up's rule, as the server applies it: a number in international form (+ or 00)
+	// must start with the picked country's dial code, then 6 to 14 digits once a trunk 0 is dropped
+	// (Italian numbers keep theirs). With no picker in the row only the length is checked. Either way
+	// only digits, spaces and phone punctuation are accepted: that check is the pay sheet's own (the
+	// server strips non-digits). Numbers pasted from contacts can carry direction marks and Unicode
+	// dashes, so they are cleaned first.
+	function phoneValid( input ) {
+		var row = input.closest( '.saw-field' );
+		var country = row ? row.querySelector( 'select' ) : null;
+		var value = input.value.replace( /[\u00ad\u061c\u200b-\u200d\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '' ).replace( /[\u2010-\u2015\u2212]/g, '-' ).trim();
+		if ( value.replace( /[\s#0-9_\-+/().]/g, '' ) ) {
+			return false;
+		}
+		var prefix = value.match( /^(\+|00)/ );
+		var digits = ( prefix ? value.slice( prefix[0].length ) : value ).replace( /\D+/g, '' );
+		if ( ! country ) {
+			return digits.length >= 6 && digits.length <= 14;
+		}
+		var code = country.value;
+		var option = country.options[ country.selectedIndex ];
+		var dial = option ? ( option.text.match( /\+(\d+)/ ) || [] )[1] : '';
+		if ( '' === code || ! dial ) {
+			return false;
+		}
+		if ( prefix ) {
+			if ( 0 !== digits.indexOf( dial ) ) {
+				return false;
+			}
+			digits = digits.slice( dial.length );
+		}
+		if ( 'IT' !== code && '0' === digits.charAt( 0 ) ) {
+			digits = digits.slice( 1 );
+		}
+		return digits.length >= 6 && digits.length <= 14;
 	}
 
 	// Registered before the tick's handler: Pay on step 1 sends nothing and asks for no tick.

@@ -5,9 +5,9 @@
  *
  * Lewis, 2 October: a run is a digital entry, so the checkout asks for as little as it can.
  *
- *  - BILLING: first name, last name, email and, when a setting asks for it, country (else
- *    the United Kingdom). No street, town, postcode, phone, company or order notes (the date
- *    of birth is already taken at registration).
+ *  - BILLING: first name, email and a mobile number; last name and country only when their
+ *    settings ask for them (else no last name, and the United Kingdom). No street, town,
+ *    postcode, company or order notes (the date of birth is already taken at registration).
  *  - COUNTRY: United Kingdom and Ireland only.
  *  - CONSENT: the one tick on Before you pay (age, terms and rules), nothing more at
  *    checkout. Since that is now the only record of the player's agreement, it is also
@@ -87,6 +87,11 @@ class Nera_SAW_Checkout {
 	const ARG_HASH = 'saw_basket_hash';
 
 	/**
+	 * Posted beside billing_phone: the ISO code its country-code picker is set to.
+	 */
+	const ARG_PHONE_COUNTRY = 'billing_phone_country';
+
+	/**
 	 * Whether this request is a split payment (set while the posted data is read).
 	 *
 	 * @var bool
@@ -100,6 +105,13 @@ class Nera_SAW_Checkout {
 	 * @var string|null
 	 */
 	private static $submitted_hash = null;
+
+	/**
+	 * Why the posted mobile number was refused, for the validation step ('' when it was not).
+	 *
+	 * @var string
+	 */
+	private static $phone_error = '';
 
 	/**
 	 * Hooks.
@@ -118,6 +130,8 @@ class Nera_SAW_Checkout {
 		add_filter( 'woocommerce_available_payment_gateways', array( __CLASS__, 'gateways' ), 99 );
 		add_filter( 'woocommerce_checkout_posted_data', array( __CLASS__, 'map_split_payment' ), 5 );
 		add_filter( 'woocommerce_checkout_posted_data', array( __CLASS__, 'default_country' ), 10 );
+		add_filter( 'woocommerce_checkout_posted_data', array( __CLASS__, 'normalise_phone' ), 10 );
+		add_filter( 'woocommerce_form_field_tel', array( __CLASS__, 'phone_field' ), 10, 4 );
 		add_action( 'woocommerce_checkout_create_order', array( __CLASS__, 'record_split' ), 10, 1 );
 
 		// PayPal Payments loads its SDK and renders button containers on the checkout whether or
@@ -131,6 +145,7 @@ class Nera_SAW_Checkout {
 		add_action( 'template_redirect', array( __CLASS__, 'require_consent' ), 15 );
 		add_action( 'woocommerce_checkout_process', array( __CLASS__, 'remember_submitted_basket' ), 1 );
 		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'validate_consent' ), 10, 2 );
+		add_action( 'woocommerce_after_checkout_validation', array( __CLASS__, 'validate_phone' ), 10, 2 );
 		add_action( 'woocommerce_checkout_order_processed', array( __CLASS__, 'forget_consent' ), 10, 0 );
 	}
 
@@ -233,7 +248,7 @@ class Nera_SAW_Checkout {
 	}
 
 	/**
-	 * First name, email and, when switched on, last name and country. Nothing else.
+	 * First name, email and mobile and, when switched on, last name and country. Nothing else.
 	 *
 	 * @param array $fields Checkout fields.
 	 * @return array
@@ -249,8 +264,22 @@ class Nera_SAW_Checkout {
 			'billing_first_name' => array( 10, 'form-row-first' ),
 			'billing_last_name'  => array( 20, 'form-row-last' ),
 			'billing_email'      => array( 30, 'form-row-wide' ),
+			'billing_phone'      => array( 35, 'form-row-wide' ),
 			'billing_country'    => array( 40, 'form-row-wide' ),
 		);
+
+		// WooCommerce leaves the phone out when its own setting hides it; entries always ask for it.
+		$fields['billing']['billing_phone'] = array_merge(
+			isset( $fields['billing']['billing_phone'] ) ? $fields['billing']['billing_phone'] : array(),
+			array(
+				'label'        => Nera_SAW_I18n::t( 'Mobile / WhatsApp number' ),
+				'type'         => 'tel',
+				'autocomplete' => 'tel-national',
+			)
+		);
+		// The number is checked by the free sign-up's rule in normalise_phone(); WooCommerce's
+		// own phone test would refuse it in other words and let too-short numbers through.
+		unset( $fields['billing']['billing_phone']['validate'] );
 
 		foreach ( array_keys( $fields['billing'] ) as $key ) {
 			if ( ! isset( $keep[ $key ] ) ) {
@@ -292,6 +321,79 @@ class Nera_SAW_Checkout {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * The posted mobile number, with its country-code picker, saved as the free sign-up saves it.
+	 *
+	 * @param array $data Posted checkout data.
+	 * @return array
+	 */
+	public static function normalise_phone( $data ) {
+		self::$phone_error = '';
+		if ( ! self::is_entry_checkout() || self::is_topup_cart() || ! isset( $data['billing_phone'] ) || '' === trim( (string) $data['billing_phone'] ) ) {
+			return $data;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce checked the checkout nonce before reading the posted data.
+		$country = isset( $_POST[ self::ARG_PHONE_COUNTRY ] ) ? sanitize_text_field( wp_unslash( $_POST[ self::ARG_PHONE_COUNTRY ] ) ) : '';
+		if ( '' === $country ) {
+			// A form without the picker (another theme's checkout template) reads as the site's country.
+			$country = Nera_SAW_Free_Signup::default_country();
+		}
+		$phone   = Nera_SAW_Free_Signup::normalise_phone( $country, $data['billing_phone'] );
+		if ( is_wp_error( $phone ) ) {
+			self::$phone_error = $phone->get_error_message();
+		} else {
+			$data['billing_phone'] = $phone;
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Refuse a mobile number normalise_phone() could not read, under the field.
+	 *
+	 * @param array    $data   Posted checkout data.
+	 * @param WP_Error $errors Checkout errors.
+	 */
+	public static function validate_phone( $data, $errors ) {
+		unset( $data );
+		if ( '' !== self::$phone_error ) {
+			$errors->add( 'billing_phone_validation', self::$phone_error, array( 'id' => 'billing_phone' ) );
+		}
+	}
+
+	/**
+	 * The checkout's mobile field as the free sign-up's: a country-code picker beside the
+	 * number, the national part of a saved number in the box, and the hint under them.
+	 *
+	 * @param string $field Field HTML.
+	 * @param string $key   Field key.
+	 * @param array  $args  Field arguments.
+	 * @param string $value Field value.
+	 * @return string
+	 */
+	public static function phone_field( $field, $key, $args, $value ) {
+		unset( $args );
+		if ( 'billing_phone' !== $key || ! self::is_entry_checkout() || self::is_topup_cart() ) {
+			return $field;
+		}
+
+		list( $country, $number ) = Nera_SAW_Free_Signup::split_phone( (string) $value );
+
+		$select = '<select name="' . esc_attr( self::ARG_PHONE_COUNTRY ) . '" id="' . esc_attr( self::ARG_PHONE_COUNTRY ) . '" aria-label="' . esc_attr( Nera_SAW_I18n::t( 'Country code' ) ) . '" autocomplete="tel-country-code">';
+		foreach ( Nera_SAW_Free_Signup::dial_codes() as $iso => $dial ) {
+			$select .= '<option value="' . esc_attr( $iso ) . '"' . selected( $country, $iso, false ) . '>' . esc_html( $iso . ' ' . $dial ) . '</option>';
+		}
+		$select .= '</select>';
+
+		$field = preg_replace( '/(<input\b[^>]*\bvalue=")[^"]*(")/', '${1}' . esc_attr( $number ) . '${2}', $field, 1 );
+		$field = str_replace( '<span class="woocommerce-input-wrapper">', '<span class="woocommerce-input-wrapper saw-join__phone">' . $select, $field );
+		$hint  = '<span class="saw-join__hint">' . esc_html( Nera_SAW_I18n::t( 'We’ll use this number to contact you if you win.' ) ) . '</span>';
+		$end   = strrpos( $field, '</p>' );
+
+		return false === $end ? $field . $hint : substr_replace( $field, $hint . '</p>', $end, 4 );
 	}
 
 	/**
