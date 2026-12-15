@@ -8,7 +8,7 @@
  *  - BILLING: first name, email and a mobile number; last name and country only when their
  *    settings ask for them (else no last name, and the United Kingdom). No street, town,
  *    postcode, company or order notes (the date of birth is already taken at registration).
- *  - COUNTRY: United Kingdom and Ireland only.
+ *  - COUNTRY: only the countries the payment provider covers (ALLOWED_COUNTRIES).
  *  - CONSENT: the one tick on Before you pay (age, terms and rules), nothing more at
  *    checkout. Since that is now the only record of the player's agreement, it is also
  *    CHECKED here, on the server, instead of trusting the browser: a checkout reached without the tick goes
@@ -45,6 +45,18 @@ class Nera_SAW_Checkout {
 
 	/** The billing country when the checkout does not ask for one. */
 	const DEFAULT_COUNTRY = 'GB';
+
+	/**
+	 * The countries the checkout sells to: the United Kingdom, the EEA except Germany, the GCC,
+	 * Kazakhstan, Azerbaijan and Turkey (the payment provider's coverage, sanctioned countries left out).
+	 */
+	const ALLOWED_COUNTRIES = array(
+		'GB',
+		'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'GR', 'HU', 'IE', 'IT', 'LV',
+		'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE', 'IS', 'LI', 'NO',
+		'AE', 'SA', 'QA', 'KW', 'BH', 'OM',
+		'KZ', 'AZ', 'TR',
+	);
 
 	/**
 	 * The split-payment pseudo-gateway: its radio's value, and the settings key that shows it.
@@ -407,7 +419,7 @@ class Nera_SAW_Checkout {
 	}
 
 	/**
-	 * United Kingdom and Ireland.
+	 * The allowed countries (ALLOWED_COUNTRIES), whatever WooCommerce's own selling locations are.
 	 *
 	 * WooCommerce checks a posted country against this list too, so a country that is not
 	 * on it is refused by the server, not just left out of the dropdown.
@@ -420,10 +432,11 @@ class Nera_SAW_Checkout {
 			return $countries;
 		}
 
-		$countries = array_intersect_key( (array) $countries, array_flip( array( 'GB', 'IE' ) ) );
+		// Built from the full country list: the selling-location setting may hand this filter fewer.
+		$countries = array_intersect_key( WC()->countries->get_countries(), array_flip( self::ALLOWED_COUNTRIES ) );
 
 		// WooCommerce builds its country names once, before the section's Russian
-		// gettext map applies, so run the two names through it again here.
+		// gettext map applies, so run the names through it again here.
 		if ( class_exists( 'Nera_SAW_Language' ) && 'ru' === Nera_SAW_Language::current() ) {
 			foreach ( $countries as $code => $name ) {
 				$countries[ $code ] = translate( $name, 'woocommerce' ); // phpcs:ignore WordPress.WP.I18n
