@@ -500,7 +500,7 @@ class Nera_SAW_Settings_Admin {
 		$checkout_on = Nera_SAW_Checkout::enabled_gateways();
 		echo '<div class="saw-card">';
 		echo '<h2 class="saw-card__head">' . esc_html__( 'Checkout', 'nera-strikeawin' ) . '</h2>';
-		echo '<p class="saw-muted">' . esc_html__( 'The checkout asks for first name, email and mobile number, and a last name and a country (United Kingdom or Ireland) only when shown below, and nothing else; consent is the tick on Before you pay. Which payment methods it offers is set here: Wallet only until a payment provider is agreed. Tick a provider to bring it back. A wallet top-up is unaffected.', 'nera-strikeawin' ) . '</p>';
+		echo '<p class="saw-muted">' . esc_html__( 'The checkout asks for first name, email and mobile number, and a last name and a country (one of the 39 countries the payment provider covers) only when shown below, and nothing else; consent is the tick on Before you pay. Which payment methods it offers is set here: Wallet only until a payment provider is agreed. Tick a provider to bring it back. A wallet top-up is unaffected.', 'nera-strikeawin' ) . '</p>';
 		echo '<div class="saw-field-block"><strong>' . esc_html__( 'Payment methods shown', 'nera-strikeawin' ) . '</strong>';
 		$choices = array();
 		if ( function_exists( 'WC' ) && WC()->payment_gateways() ) {
@@ -526,7 +526,7 @@ class Nera_SAW_Settings_Admin {
 		printf(
 			'<label class="saw-field saw-field--check"><input type="checkbox" name="checkout_show_country" value="1"%1$s> <span>%2$s</span></label>',
 			checked( Nera_SAW_Checkout::show_country(), true, false ),
-			esc_html__( 'Ask for the country (United Kingdom or Ireland). Off by default: no country field, and the billing country is the United Kingdom. A competition can override this on its Strike And Win tab.', 'nera-strikeawin' )
+			esc_html__( 'Ask for the country (one of the 39 countries the payment provider covers). Off by default: no country field, and the billing country is the United Kingdom. A competition can override this on its Strike And Win tab.', 'nera-strikeawin' )
 		);
 		printf(
 			'<label class="saw-field saw-field--check"><input type="checkbox" name="checkout_show_last_name" value="1"%1$s> <span>%2$s</span></label>',
